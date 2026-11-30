@@ -114,7 +114,7 @@ async function main(){
  assert.equal((await api("/active",undefined,winner.token)).intents[0].id,id);
  const restored=await api("/"+id+"/resume",{password},winner.token);assert.deepEqual(restored.transaction,plan.transaction);
  const tx=await sendPrepared(winner.wallet,plan.transaction);await tx.wait(1);
- assert.equal((await api("/"+id+"/submit",{transactionHash:tx.hash},winner.token)).intent.state,"SUBMITTED");
+ assert.equal((await api("/"+id+"/recover",{},winner.token)).intent.state,"SUBMITTED");
  assert.equal(await Product.countDocuments(),0);
  await stop();await start();await provider.send("evm_mine",[]);
  assert.equal((await api("/"+id+"/submit",{transactionHash:tx.hash},winner.token)).intent.state,"COMPLETED");
@@ -127,6 +127,7 @@ async function main(){
  await api("/prepare",transfer,winner.token===token?token3:token,409); // non-owner manufacturer
  await api("/prepare",{...transfer,toUser:String(winner.user._id)},winner.token,400);
  const t=await api("/prepare",transfer,winner.token);
+ const snapshot=await provider.send("evm_snapshot",[]);
  await api("/prepare",transfer,winner.token,409);
  await api("/"+t.intent.id+"/submit",{transactionHash:tx.hash},winner.token,409);
  const moved=await sendPrepared(winner.wallet,t.transaction);await moved.wait(1);await provider.send("evm_mine",[]);
@@ -138,6 +139,26 @@ async function main(){
  assert.equal(await Audit.countDocuments({action:{$in:["PRODUCT_REGISTERED","PRODUCT_TRANSFERRED"]}}),2);
  assert.equal(await Reservation.countDocuments({kind:{$in:["PRODUCT","SIGNER"]}}),0);
  assert.equal(await Reservation.countDocuments({kind:"TRANSACTION"}),2);
- console.log("PASS: real signed registration and transfer, concurrent reservations, restart recovery, confirmation depth, role checks and replay protection");
+ // Historical registration must remain valid after a legitimate later transfer.
+ assert.equal((await api("/"+id+"/submit",{transactionHash:tx.hash},winner.token)).intent.state,"COMPLETED");
+ // Remove the confirmed transfer from the canonical chain; never rewrite DB ownership automatically.
+ assert.equal(await provider.send("evm_revert",[snapshot]),true);
+ await api("/"+t.intent.id+"/submit",{transactionHash:moved.hash},winner.token,409);
+ const distributor=Wallet.createRandom().connect(provider),d=await seedUser(distributor,"DISTRIBUTOR","distributor");
+ await api("/prepare",{...transfer,toUser:String(d._id)},token2,409);
+ assert.equal(String((await Product.findOne({productId:"SIGNED-A"})).currentOwner),String(v._id));
+ assert.equal(await Event.countDocuments(),2);assert.equal(await Transaction.countDocuments(),2);
+ // A genuinely reverted registration keeps both reservations after restart.
+ const failedPlan=await api("/prepare",{...reg,productId:"SIGNED-FAIL"},winner.token);
+ await provider.send("evm_setAutomine",[false]);let failed;
+ try{failed=await sendPrepared(winner.wallet,failedPlan.transaction,45000n);await provider.send("evm_mine",[]);}finally{await provider.send("evm_setAutomine",[true]);}
+ assert.equal((await provider.getTransactionReceipt(failed.hash))?.status,0);
+ await provider.send("evm_mine",[]);
+ assert.equal((await api("/"+failedPlan.intent.id+"/recover",{},winner.token)).intent.state,"RECOVERY_REQUIRED");
+ await stop();await start();
+ assert.equal((await api("/active",undefined,winner.token)).intents[0].state,"RECOVERY_REQUIRED");
+ assert.equal(await Reservation.countDocuments({intent:failedPlan.intent.id,kind:{$in:["PRODUCT","SIGNER"]}}),2);
+ assert.equal(await Product.countDocuments({productId:"SIGNED-FAIL"}),0);
+ console.log("PASS: signed registration and transfer, reservations, restart and lost-hash recovery, confirmations, replay, canonical reorg rejection and reverted receipt recovery");
 }
 main().catch(err=>{console.error(err.message);console.error(logs);process.exitCode=1;}).finally(async()=>{await stop();await mongoose.disconnect();provider.destroy();});

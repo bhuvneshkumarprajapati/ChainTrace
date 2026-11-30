@@ -17,7 +17,7 @@ function localConfig(env=process.env) {
 const nextRoles={MANUFACTURER:"SUPPLIER",SUPPLIER:"DISTRIBUTOR",DISTRIBUTOR:"RETAILER",RETAILER:"CUSTOMER"};
 function allowed(kind,actor,recipient) {
   if(kind==="REGISTER_PRODUCT") return ["MANUFACTURER","ADMIN"].includes(actor);
-  return kind==="TRANSFER_PRODUCT" && (actor==="ADMIN" || nextRoles[actor]===recipient);
+  return kind==="TRANSFER_PRODUCT" && ["ADMIN","MANUFACTURER","SUPPLIER","DISTRIBUTOR","RETAILER"].includes(actor) && ["MANUFACTURER","SUPPLIER","DISTRIBUTOR","RETAILER","CUSTOMER","ADMIN"].includes(recipient) && (actor==="ADMIN" || nextRoles[actor]===recipient);
 }
 function verified(user) {
   const address=normalize(user?.walletAddress);

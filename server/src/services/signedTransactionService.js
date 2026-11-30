@@ -41,12 +41,12 @@ async function openChain(c){
    const block=await provider.getBlock("latest");
    if(!block||await provider.getCode(i.source,block.number)!=="0x"||(i.destination&&await provider.getCode(i.destination,block.number)!=="0x"))throw Error("EOA required");
    const p=await read(i,block.number);
-   if(i.kind==="REGISTER_PRODUCT"?p[4]:!p[4]||p[1]!==i.productHash||normalize(p[3])!==i.source)throw Error("Product state conflict");
+   if(i.kind==="REGISTER_PRODUCT"?p[4]:!p[4]||p[1]!==i.productHash||normalize(p[3])!==i.source||normalize(p[2])!==i.manufacturerAddress)throw Error("Product state conflict");
    const nonce=await provider.getTransactionCount(i.source,block.number);
    if(nonce!==await provider.getTransactionCount(i.source,"pending")||(await provider.getBlock("latest"))?.hash!==block.hash)throw Error("Pending transaction or chain changed");
    return {nonce,preparedBlock:block.number,preparedBlockHash:block.hash};
   }
-  return {genesisHash,close:()=>provider.destroy(),checkBefore,async originalBlock(i){return (await provider.getBlock(i.preparedBlock))?.hash===i.preparedBlockHash;},async inspect(i,hash){
+  async function inspect(i,hash,{historical=false}={}){
    if((await provider.getBlock(i.preparedBlock))?.hash!==i.preparedBlockHash)throw Error("Preparation block changed");
    const tx=await provider.getTransaction(hash);
    if(!matches(i,tx)||tx.hash!==hash)throw Error("Unrelated transaction");
@@ -56,14 +56,35 @@ async function openChain(c){
    if(!tip||tip.number-r.blockNumber+1<2)return {state:"SUBMITTED"};
    const b=await provider.getBlock(r.blockNumber);
    if(r.hash!==hash||r.blockHash!==b?.hash||r.blockNumber!==b?.number||r.blockNumber<=i.preparedBlock)throw Error("Noncanonical receipt");
-   if(r.status===0)return {state:"RECOVERY_REQUIRED",blockHash:r.blockHash,blockNumber:r.blockNumber};
+   if(r.status===0){if((await provider.getBlock("latest"))?.hash!==tip.hash)throw Error("Chain changed during verification");return {state:"RECOVERY_REQUIRED",blockHash:r.blockHash,blockNumber:r.blockNumber};}
    if(!receiptMatches(i,tx,r,b,tip.number))throw Error("Invalid receipt");
-   const p=await read(i,tip.number);
+   const p=await read(i,historical?r.blockNumber:tip.number);
    if(!p[4]||p[1]!==i.productHash||normalize(p[3])!==(i.destination||i.source)||
-    (i.kind==="REGISTER_PRODUCT"&&normalize(p[2])!==i.source))throw Error("Confirmed ownership mismatch");
+    (i.kind==="REGISTER_PRODUCT"&&normalize(p[2])!==i.source)||
+    (i.manufacturerAddress&&normalize(p[2])!==i.manufacturerAddress))throw Error("Confirmed ownership mismatch");
    if((await provider.getBlock("latest"))?.hash!==tip.hash)throw Error("Chain changed during verification");
    return {state:"COMPLETED",blockHash:r.blockHash,blockNumber:r.blockNumber,gasUsed:r.gasUsed.toString()};
-  }};
+  }
+  return {genesisHash,runtimeCode:code,close:()=>provider.destroy(),checkBefore,inspect,
+   async originalBlock(i){return (await provider.getBlock(i.preparedBlock))?.hash===i.preparedBlockHash;},
+   async recoverHash(i){
+    if((await provider.getBlock(i.preparedBlock))?.hash!==i.preparedBlockHash)throw Error("Preparation block changed");
+    const tip=await provider.getBlock("latest");
+    if(!tip||tip.number-i.preparedBlock>256)throw Error("Recovery scan limit; wallet history required");
+    for(let n=i.preparedBlock+1;n<=tip.number;n++){
+     const block=await provider.getBlock(n,true);
+     if(!block)throw Error("Missing block");
+     for(const tx of block.prefetchedTransactions){
+      if(normalize(tx.from)===i.source&&tx.nonce===i.nonce){
+       if(!matches(i,tx))throw Error("Nonce consumed by unrelated transaction");
+       if((await provider.getBlock(tip.number))?.hash!==tip.hash)throw Error("Recovery chain changed");
+       return tx.hash;
+      }
+     }
+    }
+    return null;
+   }
+  };
  }catch(e){provider.destroy();throw e;}
 }
 module.exports={dataFor,unsigned,matches,receiptMatches,openChain,iface};
