@@ -39,6 +39,13 @@ case "${1:-migration}" in
   migration) test_file=walletMigration.integration.test.js ;;
   signed) test_file=signedOperation.integration.test.js ;;
   hardening) test_file=securityHardening.integration.test.js ;;
+  staging) test_file=stagingRehearsal.integration.test.js ;;
+  browser) test_file=metamaskStaging.integration.test.js ;;
   *) echo "Unknown fixture"; exit 2 ;;
 esac
-env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 node "server/tests/$test_file"
+if [[ "${1:-}" == browser ]]; then
+  [[ "$#" == 4 && "${CHAINTRACE_DISPOSABLE_BROWSER:-}" == 1 ]]
+  env -i PATH="$PATH" HOME="$HOME" DISPLAY="${DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-}" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_DISPOSABLE_BROWSER=1 node "server/tests/$test_file" "$2" "$3" "$4"
+else
+  env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 node "server/tests/$test_file"
+fi
