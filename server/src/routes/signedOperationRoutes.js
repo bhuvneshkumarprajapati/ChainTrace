@@ -191,7 +191,7 @@ async function reconcile(req,chain,recover=false){
  if(i.state==="COMPLETED"){
   if(hash!==i.transactionHash)throw fail("Intent already completed");
   let evidence;try{evidence=await chain.inspect(i,hash,{historical:true});}catch(e){if(e.pilotHalt)throw e;throw fail("Completed receipt unavailable; manual recovery required");}
-  if(evidence.state!=="COMPLETED"||evidence.blockHash!==i.blockHash)throw fail("Completed receipt changed; manual recovery required");
+  if(evidence.state!=="COMPLETED"||evidence.blockHash!==i.blockHash){if(req.fixture.pilot)throw Object.assign(fail("Completed receipt changed; manual recovery required"),{pilotHalt:"HISTORY_MISMATCH"});throw fail("Completed receipt changed; manual recovery required");}
   return {intent:view(i)};
  }
  if(i.state==="RECOVERY_REQUIRED")throw fail("Resolved failed attempt; manual recovery required");

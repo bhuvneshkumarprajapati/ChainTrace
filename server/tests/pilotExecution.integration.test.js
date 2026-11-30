@@ -111,7 +111,7 @@ async function main(){
  assert.equal(await Intent.countDocuments(),1);assert.equal((await state.findOne({_id:"pilot"})).activeIntent,intentId);
  await stop();await start();assert.equal((await api("/active",undefined,winner.token)).intents[0].id,intentId);
  const beforeResume=await Intent.findById(intentId).lean();const resumed=await api("/"+intentId+"/resume",{password},winner.token);assert.equal(resumed.intent.signingExpiresAt,beforeResume.signingExpiresAt.toISOString());const reviewed=await api("/"+intentId+"/sign-check",{},winner.token);assert.deepEqual(reviewed.transaction,prepared.transaction);
- const snapshot=await provider.send("evm_snapshot",[]);const tx=await sendPrepared(winner.wallet,prepared.transaction);await tx.wait(1);assert.equal((await api("/"+intentId+"/recover",{},winner.token)).intent.state,"SUBMITTED");
+ const snapshot=await provider.send("evm_snapshot",[]);const issued=await Intent.findById(intentId).lean();assert(issued.pilotSignIssuedAt);const tip=await provider.getBlock("latest");const minedAt=Math.max(tip.timestamp+1,Math.floor(issued.pilotSignIssuedAt.getTime()/1000)+1);assert(minedAt*1000<Math.floor(issued.signingExpiresAt.getTime()/1000)*1000);await provider.send("evm_setNextBlockTimestamp",[minedAt]);const tx=await sendPrepared(winner.wallet,prepared.transaction);await tx.wait(1);const recovered=await api("/"+intentId+"/recover",{},winner.token);assert.equal(recovered.intent.state,"SUBMITTED",JSON.stringify({state:recovered.intent.state,preparedAt:issued.pilotPreparedAt,issuedAt:issued.pilotSignIssuedAt,expiresAt:issued.signingExpiresAt,minedAt}));
  assert((await Intent.findById(intentId)).pilotObservedAt);await api("/pilot/halt",{password},admin,200,prefix,true);await api("/"+intentId+"/resume",{password},winner.token,409);await api("/"+intentId+"/sign-check",{},winner.token,423);
  await stop();await start();await provider.send("evm_mine",[]);
  assert.equal((await api("/"+intentId+"/recover",{},winner.token)).intent.state,"COMPLETED");
@@ -121,7 +121,17 @@ async function main(){
  // Fixture-only fault injection: do not reset a real pilot. Verify provider disagreement latches before another prepare.
  await state.updateOne({_id:"pilot"},{$set:{state:"READY"},$unset:{haltedAt:"",haltReason:""},$inc:{revision:1}});
  disagree=true;await api("/capability",undefined,token,409);disagree=false;assert.equal((await state.findOne({_id:"pilot"})).state,"HALTED");assert.equal(await Product.countDocuments(),1);
- await state.updateOne({_id:"pilot"},{$set:{state:"READY"},$unset:{haltedAt:"",haltReason:""},$inc:{revision:1}});assert.equal(await provider.send("evm_revert",[snapshot]),true);await api("/prepare",regC,token,409);assert.equal((await state.findOne({_id:"pilot"})).state,"HALTED");assert.equal(await Product.countDocuments(),1);assert.equal(await Reservation.countDocuments({kind:"TRANSACTION"}),1);
- await stop(true);console.log("PASS: two API processes, immutable expiry, durable mined observation before halt, disposable signed pilot, exact account/product/hash scope, legacy exclusion, global concurrent reservation, restart and lost-hash recovery after halt, idempotence and RPC disagreement latch; no production activation");
+ await state.updateOne({_id:"pilot"},{$set:{state:"READY"},$unset:{haltedAt:"",haltReason:""},$inc:{revision:1}});
+ const late=await api("/prepare",regC,token);const lateId=late.intent.id;
+ await api("/"+lateId+"/sign-check",{},token);
+ // Race a repeat sign-check with the separate operator process. Either it serializes before halt or is denied.
+ const haltRace=await Promise.all([api("/"+lateId+"/sign-check",{},token,null),api("/pilot/halt",{password},admin,200,prefix,true)]);
+ assert([200,409,423].includes(haltRace[0].status));const halted=await state.findOne({_id:"pilot"});assert.equal(halted.state,"HALTED");await api("/"+lateId+"/sign-check",{},token,423);
+ const lateTip=await provider.getBlock("latest");await provider.send("evm_setNextBlockTimestamp",[Math.max(lateTip.timestamp+1,Math.floor(halted.haltedAt.getTime()/1000)+1)]);
+ const lateTx=await sendPrepared(source,late.transaction);await lateTx.wait(1);await provider.send("evm_mine",[]);
+ assert.equal((await api("/"+lateId+"/submit",{transactionHash:lateTx.hash},token)).intent.state,"RECOVERY_REQUIRED");assert.equal((await state.findOne({_id:"pilot"})).activeIntent,lateId);assert.equal(await Product.countDocuments(),1);assert.equal(await Reservation.countDocuments({intent:lateId,kind:{$in:["PRODUCT","SIGNER"]}}),2);
+ // Canonical reorg of the earlier completed receipt: no silent DB ownership rewrite.
+ assert.equal(await provider.send("evm_revert",[snapshot]),true);await api("/"+intentId+"/submit",{transactionHash:tx.hash},winner.token,409);assert.equal((await state.findOne({_id:"pilot"})).state,"HALTED");assert.equal(await Product.countDocuments(),1);assert.equal(await Reservation.countDocuments({kind:"TRANSACTION"}),2);
+ await stop(true);console.log("PASS: two API processes, immutable expiry, halt race, post-halt quarantine, durable mined observation before halt, disposable signed pilot, exact account/product/hash scope, legacy exclusion, global concurrent reservation, restart and lost-hash recovery after halt, idempotence and RPC disagreement latch; no production activation");
 }
 main().catch(err=>{console.error(err.message);console.error(logs);process.exitCode=1;}).finally(async()=>{await stop(true);await stop();await mongoose.disconnect();provider.destroy();if(proxy){proxy.closeAllConnections();await new Promise(ok=>proxy.close(ok));}});
