@@ -25,14 +25,12 @@ const prefix = "/api/signed-operations";
 const password = randomBytes(24).toString("hex");
 const jwtSecret = randomBytes(32).toString("hex");
 const provider = new JsonRpcProvider(RPC, undefined, { cacheTimeout: -1 });
-let child, logs = "", env;
+let child, secondChild, logs = "", env;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const lower = s => s.toLowerCase();
 
-async function stop() {
-  if (!child) return;
-  const c = child;
-  child = null;
+async function stop(second=false) {
+  const c=second?secondChild:child;if(!c)return;if(second)secondChild=null;else child=null;
   if (c.exitCode === null && c.signalCode === null) {
     const exited = once(c, "exit");
     c.kill("SIGTERM");
@@ -40,21 +38,22 @@ async function stop() {
     try { await exited; } finally { clearTimeout(timer); }
   }
 }
-async function start() {
+async function start(second=false) {
   logs = "";
-  child = spawn(process.execPath, ["src/server.js"], {
-    cwd:path.resolve(__dirname,".."), env, stdio:["ignore","pipe","pipe"]
+  const c = spawn(process.execPath, ["src/server.js"], {
+    cwd:path.resolve(__dirname,".."), env:{...env,PORT:second?"15081":"15080"}, stdio:["ignore","pipe","pipe"]
   });
-  for (const stream of [child.stdout,child.stderr]) stream.on("data", b => { logs=(logs+b.toString()).slice(-12000); });
+  if(second)secondChild=c;else child=c;
+  for (const stream of [c.stdout,c.stderr]) stream.on("data", b => { logs=(logs+b.toString()).slice(-12000); });
   for (let i=0;i<80;i++) {
-    if (child.exitCode !== null || child.signalCode !== null) throw Error("Fixture API exited: "+logs);
-    try { const r=await fetch(BASE+"/api/health",{signal:AbortSignal.timeout(1000)}); if(r.ok) return; } catch {}
+    if (c.exitCode !== null || c.signalCode !== null) throw Error("Fixture API exited: "+logs);
+    try { const r=await fetch((second?"http://127.0.0.1:15081":BASE)+"/api/health",{signal:AbortSignal.timeout(1000)}); if(r.ok) return; } catch {}
     await sleep(250);
   }
   throw Error("Fixture API did not start: "+logs);
 }
-async function api(route, body, token, expected=200, base=prefix) {
-  const response=await fetch(BASE+base+route,{method:body===undefined?"GET":"POST",
+async function api(route, body, token, expected=200, base=prefix, second=false) {
+  const response=await fetch((second?"http://127.0.0.1:15081":BASE)+base+route,{method:body===undefined?"GET":"POST",
     headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},
     ...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(25000)});
   const data=await response.json();
@@ -84,7 +83,7 @@ async function main(){
  const id=process.env.CHAINTRACE_PILOT_CONTAINER,nonce=process.env.CHAINTRACE_BACKUP_NONCE;
  assert.match(id,/^[a-f0-9]{64}$/);assert.match(nonce,/^[a-f0-9]{48}$/);
  const info=JSON.parse(execFileSync("docker",["inspect",id],{timeout:10000}))[0];assert.equal(info.Id,id);assert.equal(info.Config.Labels["org.chaintrace.fixture"],nonce);assert.equal(info.Config.Image,"mongo:7.0");assert.equal(info.HostConfig.Privileged,false);assert.deepEqual(info.NetworkSettings.Ports["27017/tcp"],[{HostIp:"127.0.0.1",HostPort:"27027"}]);
- const client=new mongoose.mongo.MongoClient(DB);try{await client.connect();const h=await client.db().admin().command({hello:1});assert.equal(h.topologyVersion.processId.toHexString(),execFileSync("docker",["exec",id,"mongosh","--quiet","--eval","db.hello().topologyVersion.processId.toHexString()"],{timeout:10000}).toString().trim());assert.equal((await client.db().listCollections().toArray()).length,0);}finally{await client.close();}
+ let mongoProcessId;const client=new mongoose.mongo.MongoClient(DB);try{await client.connect();const h=await client.db().admin().command({hello:1});mongoProcessId=h.topologyVersion.processId.toHexString();assert.equal(mongoProcessId,execFileSync("docker",["exec",id,"mongosh","--quiet","--eval","db.hello().topologyVersion.processId.toHexString()"],{timeout:10000}).toString().trim());assert.equal((await client.db().listCollections().toArray()).length,0);}finally{await client.close();}
  assert.equal((await provider.getNetwork()).chainId,31337n);assert.equal(await provider.getBlockNumber(),0);
  const deployer=Wallet.createRandom().connect(provider);await fund(deployer);
  const contract=await new ContractFactory(artifact.abi,artifact.bytecode,deployer).deploy();await contract.waitForDeployment();
@@ -102,27 +101,27 @@ async function main(){
  const raw=JSON.stringify(plan),trust={},signatures={},fingerprints={};
  for(const role of ROLES){const k=generateKeyPairSync("ed25519");trust[role]=k.publicKey.export({format:"pem",type:"spki"});signatures[role]=sign(null,Buffer.from(raw),k.privateKey).toString("base64");fingerprints[role]=sha(k.publicKey.export({format:"der",type:"spki"}));}
  const state=mongoose.connection.db.collection("pilotfixturestate");await state.insertOne({_id:"pilot",plan:raw,trust,signatures,state:"READY",revision:0,activeIntent:null});
- env={PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:"test",PORT:"15080",JWT_SECRET:jwtSecret,MONGO_URI:DB,CHAINTRACE_DISPOSABLE_FIXTURE:"1",CHAINTRACE_PILOT_FIXTURE:"true",USER_SIGNED_OPERATIONS_ENABLED:"true",WALLET_MIGRATION_EXECUTION_ENABLED:"false",SIGNED_TEST_RPC:RPC,SIGNED_TEST_CONTRACT:address,SIGNED_TEST_CODE_HASH:codeHash,PILOT_SECOND_RPC:"http://127.0.0.1:18546/",PILOT_EXPECTED_COMMIT:commit,PILOT_PLAN_SHA256:sha(raw),PILOT_TRUST_SHA256:sha(JSON.stringify(fingerprints)),PILOT_GENESIS_HASH:genesisHash,SEPOLIA_RPC_URL:RPC,BLOCKCHAIN_RPC_URL:RPC,BLOCKCHAIN_CONTRACT_ADDRESS:address,BLOCKCHAIN_PRIVATE_KEY:Wallet.createRandom().privateKey};
- await start();const token=await login(u),token2=await login(v),token3=await login(w),admin=await login(operator);
+ env={PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:"test",PORT:"15080",JWT_SECRET:jwtSecret,MONGO_URI:DB,CHAINTRACE_DISPOSABLE_FIXTURE:"1",CHAINTRACE_PILOT_FIXTURE:"true",USER_SIGNED_OPERATIONS_ENABLED:"true",WALLET_MIGRATION_EXECUTION_ENABLED:"false",SIGNED_TEST_RPC:RPC,SIGNED_TEST_CONTRACT:address,SIGNED_TEST_CODE_HASH:codeHash,PILOT_SECOND_RPC:"http://127.0.0.1:18546/",PILOT_EXPECTED_COMMIT:commit,PILOT_PLAN_SHA256:sha(raw),PILOT_TRUST_SHA256:sha(JSON.stringify(fingerprints)),PILOT_GENESIS_HASH:genesisHash,PILOT_MONGO_PROCESS_ID:mongoProcessId,SEPOLIA_RPC_URL:RPC,BLOCKCHAIN_RPC_URL:RPC,BLOCKCHAIN_CONTRACT_ADDRESS:address,BLOCKCHAIN_PRIVATE_KEY:Wallet.createRandom().privateKey};
+ await start();await start(true);const token=await login(u),token2=await login(v),token3=await login(w),admin=await login(operator);
  const cap=await api("/capability",undefined,token);assert.equal(cap.pilot,true);assert.equal(cap.productionExecutionAuthorized,false);assert.deepEqual(cap.products,["PILOT-A","PILOT-C"]);
  await api("/capability",undefined,token3,403);await api("/prepare",reg,token3,403);await api("/prepare",reg,token2,403);await api("/prepare",{...reg,name:"changed"},token,403);await api("/prepare",{...reg,productId:"OUTSIDE"},token,403);await api("/prepare",{...reg,kind:"TRANSFER_PRODUCT"},token,403);
  await api("/active",undefined,token,423,"/api/users/wallet/migration/execution");await api("/",{},token,423,"/api/products");await api("/transfer",{},token,423,"/api/supply-chain");await api("/pilot/halt",{password},token,403);
- const race=await Promise.all([api("/prepare",reg,token,null),api("/prepare",regB,token2,null)]);assert.deepEqual(race.map(x=>x.status).sort((a,b)=>a-b),[200,409],JSON.stringify(race));
+ const race=await Promise.all([api("/prepare",reg,token,null),api("/prepare",regB,token2,null,prefix,true)]);assert.deepEqual(race.map(x=>x.status).sort((a,b)=>a-b),[200,409],JSON.stringify(race));
  const index=race[0].status===200?0:1,winner=[{token,wallet:source},{token:token2,wallet:other}][index],prepared=race[index],intentId=prepared.intent.id;
  assert.equal(await Intent.countDocuments(),1);assert.equal((await state.findOne({_id:"pilot"})).activeIntent,intentId);
  await stop();await start();assert.equal((await api("/active",undefined,winner.token)).intents[0].id,intentId);
- const reviewed=await api("/"+intentId+"/sign-check",{},winner.token);assert.deepEqual(reviewed.transaction,prepared.transaction);
+ const beforeResume=await Intent.findById(intentId).lean();const resumed=await api("/"+intentId+"/resume",{password},winner.token);assert.equal(resumed.intent.signingExpiresAt,beforeResume.signingExpiresAt.toISOString());const reviewed=await api("/"+intentId+"/sign-check",{},winner.token);assert.deepEqual(reviewed.transaction,prepared.transaction);
  const snapshot=await provider.send("evm_snapshot",[]);const tx=await sendPrepared(winner.wallet,prepared.transaction);await tx.wait(1);assert.equal((await api("/"+intentId+"/recover",{},winner.token)).intent.state,"SUBMITTED");
- await api("/pilot/halt",{password},admin);await api("/"+intentId+"/resume",{password},winner.token,409);await api("/"+intentId+"/sign-check",{},winner.token,423);
+ assert((await Intent.findById(intentId)).pilotObservedAt);await api("/pilot/halt",{password},admin,200,prefix,true);await api("/"+intentId+"/resume",{password},winner.token,409);await api("/"+intentId+"/sign-check",{},winner.token,423);
  await stop();await start();await provider.send("evm_mine",[]);
  assert.equal((await api("/"+intentId+"/recover",{},winner.token)).intent.state,"COMPLETED");
  assert.equal((await api("/"+intentId+"/submit",{transactionHash:tx.hash},winner.token)).intent.state,"COMPLETED");
  assert.equal(await Product.countDocuments(),1);assert.equal(await Event.countDocuments(),1);assert.equal(await Transaction.countDocuments(),1);assert.equal((await state.findOne({_id:"pilot"})).activeIntent,null);
- assert.equal((await state.findOne({_id:"pilot"})).state,"HALTED");await api("/prepare",regC,token,423);
+ assert.equal((await state.findOne({_id:"pilot"})).state,"HALTED");await api("/prepare",regC,token,423,prefix,true);
  // Fixture-only fault injection: do not reset a real pilot. Verify provider disagreement latches before another prepare.
- await state.updateOne({_id:"pilot"},{$set:{state:"READY"},$inc:{revision:1}});
+ await state.updateOne({_id:"pilot"},{$set:{state:"READY"},$unset:{haltedAt:"",haltReason:""},$inc:{revision:1}});
  disagree=true;await api("/capability",undefined,token,409);disagree=false;assert.equal((await state.findOne({_id:"pilot"})).state,"HALTED");assert.equal(await Product.countDocuments(),1);
- await state.updateOne({_id:"pilot"},{$set:{state:"READY"},$inc:{revision:1}});assert.equal(await provider.send("evm_revert",[snapshot]),true);await api("/prepare",regC,token,409);assert.equal((await state.findOne({_id:"pilot"})).state,"HALTED");assert.equal(await Product.countDocuments(),1);assert.equal(await Reservation.countDocuments({kind:"TRANSACTION"}),1);
- console.log("PASS: disposable signed pilot, exact account/product/hash scope, legacy exclusion, global concurrent reservation, restart and lost-hash recovery after halt, idempotence and RPC disagreement latch; no production activation");
+ await state.updateOne({_id:"pilot"},{$set:{state:"READY"},$unset:{haltedAt:"",haltReason:""},$inc:{revision:1}});assert.equal(await provider.send("evm_revert",[snapshot]),true);await api("/prepare",regC,token,409);assert.equal((await state.findOne({_id:"pilot"})).state,"HALTED");assert.equal(await Product.countDocuments(),1);assert.equal(await Reservation.countDocuments({kind:"TRANSACTION"}),1);
+ await stop(true);console.log("PASS: two API processes, immutable expiry, durable mined observation before halt, disposable signed pilot, exact account/product/hash scope, legacy exclusion, global concurrent reservation, restart and lost-hash recovery after halt, idempotence and RPC disagreement latch; no production activation");
 }
-main().catch(err=>{console.error(err.message);console.error(logs);process.exitCode=1;}).finally(async()=>{await stop();await mongoose.disconnect();provider.destroy();if(proxy){proxy.closeAllConnections();await new Promise(ok=>proxy.close(ok));}});
+main().catch(err=>{console.error(err.message);console.error(logs);process.exitCode=1;}).finally(async()=>{await stop(true);await stop();await mongoose.disconnect();provider.destroy();if(proxy){proxy.closeAllConnections();await new Promise(ok=>proxy.close(ok));}});

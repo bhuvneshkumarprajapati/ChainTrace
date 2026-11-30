@@ -16,7 +16,7 @@ for file in .env server/.env blockchain/.env; do
   [[ ! -e "$file" && ! -L "$file" ]] || { echo "Use a clean disposable checkout without environment files"; exit 1; }
 done
 [[ -z "${DOCKER_HOST:-}${DOCKER_CONTEXT:-}" && "$(docker context show)" == default ]] || { echo "Local default Docker context required"; exit 1; }
-env -i PATH="$PATH" HOME="$HOME" node -e 'const net=require("node:net");(async()=>{for(const port of [27027,27028,18545,18546,15080])await new Promise((ok,fail)=>{const s=net.createServer();s.once("error",fail);s.listen(port,"127.0.0.1",()=>s.close(ok));});})().catch(()=>{console.error("Fixture port occupied");process.exitCode=1;})'
+env -i PATH="$PATH" HOME="$HOME" node -e 'const net=require("node:net");(async()=>{for(const port of [27027,27028,18545,18546,15080,15081])await new Promise((ok,fail)=>{const s=net.createServer();s.once("error",fail);s.listen(port,"127.0.0.1",()=>s.close(ok));});})().catch(()=>{console.error("Fixture port occupied");process.exitCode=1;})'
 
 mongo="chaintrace-migration-ci-$$"
 tmp="$(mktemp -d)"
