@@ -44,10 +44,9 @@ async function runBatch({batchSize=25}={}){
   if(!equal(cp,canonical))return latch(d,id,cp,"CHECKPOINT_CHANGED");
   const boundary=await finalizedBoundary(chain,null,{fixture:true});
   if(boundary.number<cp.number)throw Error("Finality boundary regressed");
-  if(boundary.number===cp.number)return {state:"ACTIVE",number:cp.number,issues:0};
   const end=Math.min(cp.number+batchSize,boundary.number),last=await chain.block(end);
   if(!last||last.number!==end)throw Error("Missing batch boundary");
-  const logs=await chain.logs(cp.number+1,end);
+  const logs=end===cp.number?[]:await chain.logs(cp.number+1,end);
   if(logs.length>1000)throw Error("Event limit exceeded");
   const findings=[];
   const add=(type,subject,detail={})=>findings.push({type,subject,detail});

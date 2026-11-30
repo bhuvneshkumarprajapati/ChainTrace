@@ -46,6 +46,8 @@ async function main(){
  try{
   assert.equal(typeof ro.sendTransaction,"undefined");assert.equal(typeof ro.send,"undefined");assert.equal(typeof ro.signer,"undefined");
   assert.equal((await verifyFinalizedReceipt(ro,null,tx.hash,{fixture:true})).status,"PENDING_FINALITY");
+  assert.equal((await ro.block("latest")).provider,undefined);assert.equal((await ro.receipt(tx.hash)).provider,undefined);
+  assert((await ro.logs(receipt.blockNumber,receipt.blockNumber)).every(l=>l.provider===undefined));
  }finally{ro.close();}
  await provider.send("evm_mine",[]);
  const row=await Product.create({productId:id,name:"Fixture",category:"Test",manufacturer:u._id,currentOwner:u._id,productHash:hash,blockchainTxHash:tx.hash});

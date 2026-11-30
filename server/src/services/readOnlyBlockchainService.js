@@ -16,9 +16,10 @@ async function openReadOnly(){
   if(!genesis?.hash||(await p.getNetwork()).chainId!==BigInt(c.chainId)||code==="0x"||keccak256(code)!==c.codeHash)throw Error("Chain identity mismatch");
   const contract=new Contract(c.contract,ABI,p);
   return Object.freeze({identity:Object.freeze({chainId:c.chainId,contract:c.contract,genesisHash:genesis.hash,codeHash:c.codeHash}),
-   block:tag=>p.getBlock(tag),receipt:hash=>p.getTransactionReceipt(hash),
-   product:(id,block)=>contract.getProduct(id,{blockTag:block}),
-   logs:(from,to)=>{if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<0||to<from||to-from>=100)throw Error("Invalid scan bounds");return p.getLogs({address:c.contract,fromBlock:from,toBlock:to,topics:[[...iface.fragments.filter(x=>x.type==="event").map(x=>x.topicHash)]]});},
+   block:async tag=>{const b=await p.getBlock(tag);return b&&Object.freeze({number:b.number,hash:b.hash,parentHash:b.parentHash});},
+   receipt:async hash=>{const r=await p.getTransactionReceipt(hash);return r&&Object.freeze({hash:r.hash,blockNumber:r.blockNumber,blockHash:r.blockHash,status:r.status});},
+   product:async(id,block)=>Object.freeze(Array.from(await contract.getProduct(id,{blockTag:block}))),
+   logs:async(from,to)=>{if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<0||to<from||to-from>=100)throw Error("Invalid scan bounds");const logs=await p.getLogs({address:c.contract,fromBlock:from,toBlock:to,topics:[[...iface.fragments.filter(x=>x.type==="event").map(x=>x.topicHash)]]});return logs.map(l=>Object.freeze({address:l.address,topics:Object.freeze([...l.topics]),data:l.data,blockNumber:l.blockNumber,blockHash:l.blockHash,transactionHash:l.transactionHash,index:l.index}));},
    close:()=>p.destroy()});
  }catch(e){p.destroy();throw e;}
 }
