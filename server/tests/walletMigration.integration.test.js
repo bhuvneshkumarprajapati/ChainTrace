@@ -101,10 +101,15 @@ async function main() {
     WALLET_MIGRATION_TEST_CONTRACT:address,WALLET_MIGRATION_TEST_CODE_HASH:codeHash,
     SEPOLIA_RPC_URL:RPC,BLOCKCHAIN_RPC_URL:RPC,BLOCKCHAIN_CONTRACT_ADDRESS:address,
     BLOCKCHAIN_PRIVATE_KEY:Wallet.createRandom().privateKey};
+  // Check freshness before Mongoose can auto-create model collections.
+  const client = new mongoose.mongo.MongoClient(DB);
+  try {
+    await client.connect();
+    const hello=await client.db().admin().command({hello:1});
+    assert(hello.isWritablePrimary&&hello.setName==="rs0");
+    assert.equal((await client.db().listCollections().toArray()).length,0,"Fixture DB must be fresh");
+  } finally { await client.close(); }
   await mongoose.connect(DB);
-  const hello=await mongoose.connection.db.admin().command({hello:1});
-  assert(hello.isWritablePrimary&&hello.setName==="rs0");
-  assert.equal((await mongoose.connection.db.listCollections().toArray()).length,0,"Fixture DB must be fresh");
   // Explicit collection initialization before any multi-document transaction.
   for(const model of [User,Product,Migration,Reservation,Audit]) await model.createCollection();
   await User.init(); await Product.init();
