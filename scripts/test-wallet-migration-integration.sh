@@ -3,32 +3,35 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # Never accept caller-supplied database/RPC endpoints or deployment credentials.
 [[ "${NODE_ENV:-}" != production && -z "${RENDER:-}${RENDER_SERVICE_ID:-}${VERCEL:-}${VERCEL_ENV:-}" ]] || { echo "Hosted/production fixture refused"; exit 1; }
+git diff --quiet && git diff --cached --quiet || { echo "Use an unchanged tracked checkout"; exit 1; }
 for file in .env server/.env blockchain/.env; do
   [[ ! -e "$file" && ! -L "$file" ]] || { echo "Use a clean disposable checkout without environment files"; exit 1; }
 done
 [[ -z "${DOCKER_HOST:-}${DOCKER_CONTEXT:-}" && "$(docker context show)" == default ]] || { echo "Local default Docker context required"; exit 1; }
-env -i PATH="$PATH" HOME="$HOME" node -e 'const net=require("node:net");(async()=>{for(const port of [27027,18545,15080])await new Promise((ok,fail)=>{const s=net.createServer();s.once("error",fail);s.listen(port,"127.0.0.1",()=>s.close(ok));});})().catch(()=>{console.error("Fixture port occupied");process.exitCode=1;})'
+env -i PATH="$PATH" HOME="$HOME" node -e 'const net=require("node:net");(async()=>{for(const port of [27027,27028,18545,15080])await new Promise((ok,fail)=>{const s=net.createServer();s.once("error",fail);s.listen(port,"127.0.0.1",()=>s.close(ok));});})().catch(()=>{console.error("Fixture port occupied");process.exitCode=1;})'
 
 mongo="chaintrace-migration-ci-$$"
 tmp="$(mktemp -d)"
 hardhat_pid=""
 mongo_id=""
+restore_id=""
 fixture_nonce="$(env -i PATH="$PATH" HOME="$HOME" node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')"
 cleanup() {
   if [[ -n "$hardhat_pid" ]]; then kill -- "-$hardhat_pid" 2>/dev/null || true; fi
   if [[ -n "$mongo_id" ]]; then docker rm -f -v "$mongo_id" >/dev/null 2>&1 || true; fi
+  if [[ -n "$restore_id" ]]; then docker rm -f -v "$restore_id" >/dev/null 2>&1 || true; fi
   rm -rf "$tmp"
 }
 trap cleanup EXIT
 mongo_id="$(docker run -d --label "org.chaintrace.fixture=$fixture_nonce" --name "$mongo" -p 127.0.0.1:27027:27017 mongo:7.0 --replSet rs0 --bind_ip_all)"
 for i in $(seq 1 60); do
-  if docker exec "$mongo" mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' 2>/dev/null | grep -qx 1; then break; fi
+  if docker exec "$mongo_id" mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' 2>/dev/null | grep -qx 1; then break; fi
   sleep 1
 done
-docker exec "$mongo" mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+docker exec "$mongo_id" mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
 ready=0
 for i in $(seq 1 60); do
-  if docker exec "$mongo" mongosh --quiet --eval 'db.hello().isWritablePrimary' 2>/dev/null | grep -qx true; then ready=1; break; fi
+  if docker exec "$mongo_id" mongosh --quiet --eval 'db.hello().isWritablePrimary' 2>/dev/null | grep -qx true; then ready=1; break; fi
   sleep 1
 done
 [[ "$ready" = 1 ]]
@@ -43,6 +46,25 @@ for i in $(seq 1 60); do
   sleep 1
 done
 [[ "$ready" = 1 ]]
+# Separate restore replica set/container, created only for backup rehearsal.
+if [[ "${1:-}" == backup ]]; then
+  restore_id="$(docker run -d --label "org.chaintrace.fixture=$fixture_nonce" --name "$mongo-restore" -p 127.0.0.1:27028:27017 mongo:7.0 --replSet rs0 --bind_ip_all)"
+  ready=0
+  for i in $(seq 1 60); do
+    if docker exec "$restore_id" mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' 2>/dev/null | grep -qx 1; then ready=1; break; fi
+    sleep 1
+  done
+  [[ "$ready" = 1 ]]
+  docker exec "$restore_id" mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+  ready=0
+  for i in $(seq 1 60); do
+    if docker exec "$restore_id" mongosh --quiet --eval 'db.hello().isWritablePrimary' 2>/dev/null | grep -qx true; then ready=1; break; fi
+    sleep 1
+  done
+  [[ "$ready" = 1 ]]
+fi
+fixture_commit="$(git rev-parse HEAD)"
+[[ "$fixture_commit" =~ ^[a-f0-9]{40}$ ]]
 # Pass only a minimal environment; no production credentials enter the harness.
 case "${1:-migration}" in
   migration) test_file=walletMigration.integration.test.js ;;
@@ -55,9 +77,9 @@ case "${1:-migration}" in
 esac
 if [[ "${1:-}" == browser ]]; then
   [[ "$#" == 4 && "${CHAINTRACE_DISPOSABLE_BROWSER:-}" == 1 && "${CHAINTRACE_BROWSER_ISOLATION_REVIEWED:-}" == 1 ]]
-  env -i PATH="$PATH" HOME="$HOME" DISPLAY="${DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-}" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_DISPOSABLE_BROWSER=1 CHAINTRACE_BROWSER_ISOLATION_REVIEWED=1 CHAINTRACE_EXTENSION_TREE_SHA256="${CHAINTRACE_EXTENSION_TREE_SHA256:-}" node "server/tests/$test_file" "$2" "$3" "$4"
+  env -i PATH="$PATH" HOME="$HOME" DISPLAY="${DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-}" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_DISPOSABLE_BROWSER=1 CHAINTRACE_BROWSER_ISOLATION_REVIEWED=1 CHAINTRACE_EXTENSION_TREE_SHA256="${CHAINTRACE_EXTENSION_TREE_SHA256:-}" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node "server/tests/$test_file" "$2" "$3" "$4"
 elif [[ "${1:-}" == backup ]]; then
-  env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_BACKUP_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" node "server/tests/$test_file"
+  env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_BACKUP_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" CHAINTRACE_RESTORE_CONTAINER="$restore_id" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node "server/tests/$test_file"
 else
   env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 node "server/tests/$test_file"
 fi

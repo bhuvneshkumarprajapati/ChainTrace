@@ -11,25 +11,29 @@ const {openReadOnly}=require("../src/services/readOnlyBlockchainService");
 const {verifyFinalizedReceipt}=require("../src/services/finalityService");
 const rpc="http://127.0.0.1:18545/",provider=new JsonRpcProvider(rpc,undefined,{cacheTimeout:-1});
 const suffix=randomBytes(6).toString("hex"),source="chaintrace_migration_test_hardeningbackup"+suffix,target="chaintrace_migration_test_hardeningrestore"+suffix;
-const uri=db=>"mongodb://127.0.0.1:27027/"+db+"?directConnection=true&replicaSet=rs0";
+const uri=db=>{assert([source,target].includes(db));return "mongodb://127.0.0.1:"+(db===source?27027:27028)+"/"+db+"?directConnection=true&replicaSet=rs0";};
 const container=process.env.CHAINTRACE_BACKUP_CONTAINER,nonce=process.env.CHAINTRACE_BACKUP_NONCE;
+const restoreContainer=process.env.CHAINTRACE_RESTORE_CONTAINER;
+const {observation,commitValid}=require("../src/services/operationalEvidence");
+const {performance}=require("node:perf_hooks");
 const mongoUri="mongodb://127.0.0.1:27017/?directConnection=true&replicaSet=rs0";
 const sha=b=>createHash("sha256").update(b).digest("hex");
 function docker(args,input){return execFileSync("docker",args,{input,timeout:60000,maxBuffer:32*1024*1024,stdio:["pipe","pipe","pipe"]});}
-function verifyContainer(){
+function verifyContainer(id,port){
  assert.equal(process.env.NODE_ENV,"test");assert.equal(process.env.CHAINTRACE_DISPOSABLE_FIXTURE,"1");
  assert(!process.env.RENDER&&!process.env.RENDER_SERVICE_ID&&!process.env.VERCEL&&!process.env.VERCEL_ENV);
- assert(/^[a-f0-9]{64}$/.test(container||""));assert(/^[a-f0-9]{48}$/.test(nonce||""));
+ assert(/^[a-f0-9]{64}$/.test(id||""));assert.notEqual(container,restoreContainer);assert(/^[a-f0-9]{48}$/.test(nonce||""));
  assert(!process.env.DOCKER_HOST&&!process.env.DOCKER_CONTEXT);assert.equal(docker(["context","show"]).toString().trim(),"default");
- const [info]=JSON.parse(docker(["inspect",container]).toString());
- assert.equal(info.Id,container);assert.equal(info.Config.Image,"mongo:7.0");assert.equal(info.Config.Labels["org.chaintrace.fixture"],nonce);
+ const [info]=JSON.parse(docker(["inspect",id]).toString());
+ assert.equal(info.Id,id);assert.equal(info.Config.Image,"mongo:7.0");assert.equal(info.Config.Labels["org.chaintrace.fixture"],nonce);
  assert.equal(info.HostConfig.Privileged,false);assert((info.Mounts||[]).every(m=>m.Type==="volume"&&["/data/db","/data/configdb"].includes(m.Destination)));
- assert.match(info.Name,/^\/chaintrace-migration-ci-\d+$/);assert.equal(info.State.Running,true);
- assert.deepEqual(info.NetworkSettings.Ports["27017/tcp"],[{HostIp:"127.0.0.1",HostPort:"27027"}]);
+ assert.match(info.Name,/^\/chaintrace-migration-ci-\d+(?:-restore)?$/);assert.equal(info.State.Running,true);
+ assert.deepEqual(info.NetworkSettings.Ports["27017/tcp"],[{HostIp:"127.0.0.1",HostPort:String(port)}]);
 }
 async function empty(db){const c=new mongoose.mongo.MongoClient(uri(db));try{await c.connect();assert.equal((await c.db().listCollections().toArray()).length,0);}finally{await c.close();}}
-async function verifyEndpoint(){
- verifyContainer();const c=new mongoose.mongo.MongoClient(uri(source));try{await c.connect();const hello=await c.db().admin().command({hello:1});const inside=docker(["exec",container,"mongosh","--quiet","--eval","db.hello().topologyVersion.processId.toHexString()"]).toString().trim();assert.equal(hello.topologyVersion.processId.toHexString(),inside);assert(hello.isWritablePrimary&&hello.setName==="rs0");}finally{await c.close();}
+async function verifyEndpoint(db){
+ const id=db===source?container:restoreContainer,port=db===source?27027:27028;
+ verifyContainer(id,port);const c=new mongoose.mongo.MongoClient(uri(db));try{await c.connect();const hello=await c.db().admin().command({hello:1});const inside=docker(["exec",id,"mongosh","--quiet","--eval","db.hello().topologyVersion.processId.toHexString()"]).toString().trim();assert.equal(hello.topologyVersion.processId.toHexString(),inside);assert(hello.isWritablePrimary&&hello.setName==="rs0");return inside;}finally{await c.close();}
 }
 async function connect(db){process.env.MONGO_URI=uri(db);await mongoose.connect(uri(db),{autoCreate:false,autoIndex:false});const hello=await mongoose.connection.db.admin().command({hello:1});assert(hello.isWritablePrimary&&hello.setName==="rs0");}
 async function inventory(db){
@@ -40,13 +44,13 @@ async function inventory(db){
  return out;}finally{await c.close();}
 }
 async function restore(archive,digest,db){
- await verifyEndpoint();assert.equal(db,target);assert.notEqual(db,source);
+ assert.equal(db,target);await verifyEndpoint(target);assert.notEqual(db,source);
  if(!Buffer.isBuffer(archive)||sha(archive)!==digest)throw Error("Backup checksum mismatch");
  await empty(target);
- docker(["exec","-i",container,"mongorestore","--uri",mongoUri,"--archive","--stopOnError","--nsInclude",source+".*","--nsFrom",source+".*","--nsTo",target+".*"],archive);
+ docker(["exec","-i",restoreContainer,"mongorestore","--uri",mongoUri,"--archive","--stopOnError","--nsInclude",source+".*","--nsFrom",source+".*","--nsTo",target+".*"],archive);
 }
 async function main(){
- await verifyEndpoint();await empty(source);await empty(target);
+ assert(commitValid(process.env.CHAINTRACE_EVIDENCE_COMMIT));assert.notEqual(await verifyEndpoint(source),await verifyEndpoint(target));await empty(source);await empty(target);
  assert.equal((await provider.getNetwork()).chainId,31337n);assert.equal(await provider.getBlockNumber(),0);
  const owner=Wallet.createRandom().connect(provider),receiver=Wallet.createRandom().connect(provider);
  for(const w of [owner,receiver])await provider.send("hardhat_setBalance",[w.address,"0x56bc75e2d63100000"]);
@@ -69,7 +73,7 @@ async function main(){
  const checkpoint=await reconciliation.runBatch();assert.equal(checkpoint.issues,0);
  // No concurrent source writers. The source is disconnected before backup.
  await mongoose.disconnect();const baseline=await inventory(source);
- const start=Date.now(),archive=docker(["exec",container,"mongodump","--uri",mongoUri,"--db",source,"--archive"]);
+ const started=performance.now(),backupCapturedAt=Date.now(),archive=docker(["exec",container,"mongodump","--uri",mongoUri,"--db",source,"--archive"]);
  assert(archive.length>0);const digest=sha(archive);await assert.rejects(restore(Buffer.concat([archive,Buffer.from("corrupt")]),digest,target),/checksum/);
  await assert.rejects(restore(archive,digest,source));await empty(target);
  // The canonical chain moves after backup; restoration must never rewrite ownership.
@@ -77,13 +81,17 @@ async function main(){
  await restore(archive,digest,target);
  await assert.rejects(restore(archive,digest,target));
  assert.deepEqual(await inventory(target),baseline);assert.deepEqual(await inventory(source),baseline);
- const elapsed=Date.now()-start;await connect(target);
+ const restoredMs=Math.round(performance.now()-started);await connect(target);
  const chain=await openReadOnly();try{assert.equal((await verifyFinalizedReceipt(chain,null,moved.hash,{fixture:true})).status,"FINALIZED");}finally{chain.close();}
  const result=await reconciliation.runBatch();assert(result.number>checkpoint.number);
  const issues=mongoose.connection.db.collection("reconciliationissues");assert(await issues.findOne({type:"OWNERSHIP_MISMATCH"}));assert(await issues.findOne({type:"UNTRACKED_TRANSACTION"}));
  assert.equal(String((await Product.findById(p._id)).currentOwner),String(u._id));assert.equal((await contract.getProduct(id)).currentOwner.toLowerCase(),receiver.address.toLowerCase());
  assert.equal(await Reservation.countDocuments(),2);assert.equal((await Intent.findById(intent._id)).state,"PREPARED");assert.equal(await Transaction.countDocuments(),1);
  await mongoose.disconnect();assert.deepEqual(await inventory(source),baseline);
- console.log("PASS: actual disposable mongodump/mongorestore, checksum and wrong-target refusal, exact document/index/options preservation, nonempty target refusal, stale ownership detection, retained intent/reservations, source unchanged; elapsed_ms="+elapsed);
+ const elapsed=Math.round(performance.now()-started);
+ const report=observation("backup",process.env.CHAINTRACE_EVIDENCE_COMMIT,{actual_dump_restore:"PASS",checksum:"PASS",isolated_target:"PASS",documents_indexes:"PASS",source_unchanged:"PASS"},{details:{fixtureOnly:true,distinctMongoInstances:true,archiveSha256:digest,archiveBytes:archive.length,collectionCount:Object.keys(baseline).length,documentCount:Object.values(baseline).reduce((n,x)=>n+x.count,0),backupCapturedAt:new Date(backupCapturedAt).toISOString(),restoreAndChecksMs:restoredMs,totalRehearsalMs:elapsed,productionRecoveryCertified:false}});
+ const rollback=observation("rollback",process.env.CHAINTRACE_EVIDENCE_COMMIT,{stale_ownership:"PASS",reservation_retention:"PASS",reorg_halt:"NOT_RUN",rpc_outage:"NOT_RUN",incident_runbook:"NOT_RUN"},{details:{fixtureOnly:true,distinctMongoInstances:true,productionRecoveryCertified:false}});
+ console.log("CHAINTRACE_OBSERVATION "+JSON.stringify(report));console.log("CHAINTRACE_OBSERVATION "+JSON.stringify(rollback));
+ console.log("PASS: actual separate-instance disposable backup/restore, source unchanged, retained intents and stale ownership detected; elapsed_ms="+elapsed);
 }
 main().catch(e=>{console.error("Backup rehearsal failed:",e.message);process.exitCode=1;}).finally(async()=>{await mongoose.disconnect();provider.destroy();});
