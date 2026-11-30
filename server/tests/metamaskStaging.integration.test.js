@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
-const { spawn } = require("node:child_process");
+const { spawn,execFileSync } = require("node:child_process");
 const { once } = require("node:events");
-const { randomBytes } = require("node:crypto");
+const { randomBytes,createHash } = require("node:crypto");
 const path = require("node:path");
 const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
@@ -70,8 +70,21 @@ async function seedUser(wallet,role,name){
 // Operator-assisted real MetaMask integration. Fixture-only, no production credentials.
 const fs=require("node:fs/promises"),os=require("node:os"),http=require("node:http");
 const {pathToFileURL}=require("node:url"),{createInterface}=require("node:readline/promises");
-let context,web,profile,rl;
+let context,web,profile,rl,buildDir;
 async function bounded(p,ms=120000){let timer;try{return await Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Browser fixture prompt timed out")),ms);})]);}finally{clearTimeout(timer);}}
+async function extensionDigest(root){
+ const digest=createHash("sha256");let total=0,count=0;
+ async function walk(dir,prefix=""){
+  for(const name of (await fs.readdir(dir)).sort()){
+   const rel=prefix+name,p=path.join(dir,name),stat=await fs.lstat(p);
+   if(stat.isSymbolicLink())throw Error("Extension symlinks forbidden");
+   if(stat.isDirectory()){await walk(p,rel+"/");continue;}
+   if(!stat.isFile()||++count>20000||(total+=stat.size)>512*1024*1024)throw Error("Extension tree limit");
+   digest.update(JSON.stringify([rel,stat.size])+"\n");digest.update(await fs.readFile(p));
+  }
+ }
+ await walk(root);return digest.digest("hex");
+}
 async function browser(genesis){
  const [extension,version,entry]=process.argv.slice(2);
  assert.equal(process.env.CHAINTRACE_DISPOSABLE_BROWSER,"1");
@@ -79,20 +92,32 @@ async function browser(genesis){
  assert(!process.env.RENDER&&!process.env.VERCEL&&!process.env.RENDER_SERVICE_ID&&!process.env.VERCEL_ENV);
  if(!extension||!version||!entry)throw Error("Reviewed extension path, version and Playwright entry required");
  const dir=await fs.realpath(extension),manifest=JSON.parse(await fs.readFile(path.join(dir,"manifest.json"),"utf8"));
- assert.equal(manifest.version,version);assert(/MetaMask/i.test(manifest.name)||manifest.name==="__MSG_appName__");
+ assert.equal(manifest.version,version);const expectedDigest=process.env.CHAINTRACE_EXTENSION_TREE_SHA256;assert(/^[a-f0-9]{64}$/.test(expectedDigest||""));assert.equal(await extensionDigest(dir),expectedDigest);assert(/MetaMask/i.test(manifest.name)||manifest.name==="__MSG_appName__");
  const {chromium}=await import(pathToFileURL(await fs.realpath(entry)).href);
  profile=await fs.mkdtemp(path.join(os.tmpdir(),"chaintrace-staging-browser-"));
- const module=await fs.readFile(path.resolve(__dirname,"../../src/services/signedWallet.js"));
- web=http.createServer((req,res)=>{
-  res.setHeader("Cache-Control","no-store");
+ const root=path.resolve(__dirname,"../..");
+ // Clean mode-specific Vite environment; never reuse a production-built frontend.
+ for(const name of [".env",".env.local",".env.fixture",".env.fixture.local"]){try{await fs.lstat(path.join(root,name));throw Error("Frontend environment file forbidden");}catch(e){if(e.code!=="ENOENT")throw e;}}
+ buildDir=await fs.mkdtemp(path.join(os.tmpdir(),"chaintrace-fixture-ui-"));
+ execFileSync(process.execPath,[path.join(root,"node_modules/vite/bin/vite.js"),"build","--mode","fixture","--outDir",buildDir,"--emptyOutDir"],{cwd:root,env:{PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:"test",VITE_API_URL:BASE+"/api"},timeout:120000,stdio:"ignore"});
+ const index=await fs.readFile(path.join(buildDir,"index.html")),module=await fs.readFile(path.resolve(__dirname,"../../src/services/signedWallet.js"));
+ const mime={".js":"text/javascript",".css":"text/css",".svg":"image/svg+xml",".png":"image/png",".webp":"image/webp",".woff2":"font/woff2",".woff":"font/woff",".jpg":"image/jpeg"};
+ web=http.createServer(async(req,res)=>{
+  res.setHeader("Cache-Control","no-store");res.setHeader("X-Content-Type-Options","nosniff");
+  res.setHeader("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' "+BASE+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
   if(req.url==="/signedWallet.js"){res.setHeader("Content-Type","text/javascript");return res.end(module);}
-  if(req.url!=="/"){res.statusCode=404;return res.end();}
-  res.setHeader("Content-Type","text/html");res.end("<!doctype html><title>ChainTrace disposable staging</title><h1>Fixture only — no existing wallet or seed</h1>");
+  if(req.method!=="GET"){res.statusCode=405;return res.end();}
+  if(req.url==="/"){res.setHeader("Content-Type","text/html");return res.end("<!doctype html><title>ChainTrace disposable staging</title><h1>Fixture only — no existing wallet or seed</h1>");}
+  if(["/login","/dashboard","/dashboard/signed-operations"].includes(req.url)){res.setHeader("Content-Type","text/html");return res.end(index);}
+  if(/^\/assets\/[a-zA-Z0-9_.-]+$/.test(req.url)&&mime[path.extname(req.url)]){
+   try{const data=await fs.readFile(path.join(buildDir,req.url));res.setHeader("Content-Type",mime[path.extname(req.url)]);return res.end(data);}catch{}
+  }
+  res.statusCode=404;res.end();
  });
  await new Promise((resolve,reject)=>{web.once("error",reject);web.listen(0,"127.0.0.1",resolve);});
  const origin="http://127.0.0.1:"+web.address().port;
  context=await chromium.launchPersistentContext(profile,{channel:"chromium",headless:false,args:["--disable-extensions-except="+dir,"--load-extension="+dir,"--proxy-server=http://127.0.0.1:9","--proxy-bypass-list=localhost;127.0.0.1;[::1]"]});
- const page=await context.newPage();await page.goto(origin);await page.waitForFunction(()=>window.ethereum?.isMetaMask===true,{},{timeout:30000});
+ const page=await context.newPage();await page.route("**/*",route=>{const u=new URL(route.request().url());return [origin,BASE].includes(u.origin)?route.continue():route.abort();});await page.goto(origin);await page.waitForFunction(()=>window.ethereum?.isMetaMask===true,{},{timeout:30000});
  assert.deepEqual(await page.evaluate(()=>window.ethereum.request({method:"eth_accounts"})),[]);
  rl=createInterface({input:process.stdin,output:process.stdout});
  await rl.question("Create a NEW wallet in this disposable profile (never import an existing seed); add http://127.0.0.1:18545 chain 31337. Press Enter when ready: ",{signal:AbortSignal.timeout(600000)});
@@ -106,7 +131,7 @@ async function browser(genesis){
  console.log("Approve the disposable wallet ownership proof in MetaMask.");
  const sig=await bounded(page.evaluate(({challenge,address})=>window.ethereum.request({method:"personal_sign",params:["0x"+Array.from(new TextEncoder().encode(challenge),b=>b.toString(16).padStart(2,"0")).join(""),address]}),{challenge,address:accounts[0]}));
  assert.equal(lower(verifyMessage(challenge,sig)),lower(accounts[0]));
- return {page,address:accounts[0]};
+ return {page,address:accounts[0],origin};
 }
 async function prompt(page,plan,capability,mode){
  console.log(mode==="reject"?"Reject this fixture transaction in MetaMask.":"Approve this fixture transaction in MetaMask.");
@@ -136,6 +161,7 @@ async function main(){
  await User.init();await Product.init();await Transaction.init();
  const wallet=await browser((await provider.getBlock(0)).hash);
  const u=await seedUser({address:wallet.address},"MANUFACTURER","browserowner"),v=await seedUser(Wallet.createRandom(),"SUPPLIER","browserrecipient");
+ env.FRONTEND_URL=wallet.origin;
  await start();
  const token=await login(u),cap=await api("/capability",undefined,token);
  await api("/active",undefined,token,423,"/api/users/wallet/migration/execution");
@@ -152,6 +178,10 @@ async function main(){
  },{prepared,cap});assert(blocked);
  const nonceBefore=await provider.getTransactionCount(wallet.address,"latest");
  await prompt(wallet.page,prepared,cap,"reject");assert.equal(await Product.countDocuments(),0);assert.equal(await Event.countDocuments(),0);assert.equal(await Transaction.countDocuments(),0);assert.equal(await provider.getTransactionCount(wallet.address,"latest"),nonceBefore);assert.equal(await provider.getTransactionCount(wallet.address,"pending"),nonceBefore);
+ const wrongAccount=await bounded(wallet.page.evaluate(async({prepared,cap,wrong})=>{
+  const {sendPreparedTransaction}=await import("/signedWallet.js");
+  try{await sendPreparedTransaction({...prepared.transaction,from:wrong},cap,{...prepared.intent,source:wrong});return false;}catch(e){return e.message.includes("registered signing wallet");}
+ },{prepared,cap,wrong:v.walletAddress}));assert(wrongAccount);
  const resumed=await api("/"+prepared.intent.id+"/resume",{password},token);
  const txHash=await prompt(wallet.page,resumed,cap,"approve");
  const mined=await provider.waitForTransaction(txHash,1,30000);assert.equal(mined.status,1);
@@ -163,7 +193,32 @@ async function main(){
  assert.equal((await api("/"+transfer.intent.id+"/submit",{transactionHash:moved},token)).intent.state,"COMPLETED");
  assert.equal(String((await Product.findOne({productId:reg.productId})).currentOwner),String(v._id));
  assert.equal(lower((await contract.getProduct(reg.productId)).currentOwner),lower(v.walletAddress));
+ await api("/"+transfer.intent.id+"/submit",{transactionHash:moved},token);
  assert.equal(await Product.countDocuments(),1);assert.equal(await Event.countDocuments(),2);assert.equal(await Transaction.countDocuments(),2);
- console.log("PASS: real MetaMask rejection, registration, reload and server restart recovery, transfer and isolated legacy-route denial");
+ // Run the real compiled React login and signed-operations page, not a mocked UI.
+ const page=wallet.page;await page.goto(wallet.origin+"/login");
+ await page.locator("#email").fill(u.email);await page.locator("#password").fill(password);
+ await page.getByRole("button",{name:"Sign in",exact:true}).click({timeout:20000});
+ await page.waitForURL(wallet.origin+"/dashboard",{timeout:20000});
+ await page.goto(wallet.origin+"/dashboard/signed-operations");
+ await page.getByText("Isolated test operations only.",{exact:true}).waitFor({timeout:20000});
+ await page.getByLabel("Product ID",{exact:true}).fill("BROWSER-UI-B");
+ await page.getByLabel("Name",{exact:true}).fill("UI fixture");
+ await page.getByLabel("Category",{exact:true}).fill("Test");
+ await page.getByLabel("Location",{exact:true}).fill("Local");
+ await page.getByLabel("Description",{exact:true}).fill("Actual React form");
+ await page.getByLabel("Account password",{exact:true}).fill(password);
+ await page.getByRole("button",{name:"Prepare transaction"}).click();
+ await page.getByRole("button",{name:"Approve in MetaMask"}).waitFor({timeout:20000});
+ console.log("Approve the real React dashboard registration in MetaMask.");
+ await page.getByRole("button",{name:"Approve in MetaMask"}).click({timeout:20000});
+ await bounded((async()=>{for(let i=0;i<240;i++){const intent=await Intent.findOne({productId:"BROWSER-UI-B"}).lean();if(intent&&["SUBMITTED","COMPLETED"].includes(intent.state))return;await sleep(500);}throw Error("UI transaction not submitted");})(),125000);
+ await provider.send("evm_mine",[]);
+ const uiIntent=await Intent.findOne({productId:"BROWSER-UI-B"}).lean();
+ if(uiIntent.state!=="COMPLETED"){await page.getByRole("button",{name:"Verify transaction / reconcile"}).click({timeout:20000});}
+ await bounded((async()=>{for(let i=0;i<40;i++){if(await Product.exists({productId:"BROWSER-UI-B"}))return;await sleep(250);}throw Error("UI operation not finalized");})(),15000);
+ assert.equal((await contract.getProduct("BROWSER-UI-B")).currentOwner.toLowerCase(),u.walletAddress);
+ assert.equal(await Product.countDocuments(),2);assert.equal(await Event.countDocuments(),3);assert.equal(await Transaction.countDocuments(),3);
+ console.log("PASS: actual MetaMask rejection, wrong account refusal, registration, reload/API restart recovery, transfer, replay and real React login/dashboard registration; fixture-only");
 }
-main().catch(()=>{console.error("Browser rehearsal failed; inspect fixture UI without sharing credentials.");process.exitCode=1;}).finally(async()=>{rl?.close();await context?.close();if(web)await new Promise(resolve=>web.close(resolve));if(profile)await fs.rm(profile,{recursive:true,force:true});await stop();await mongoose.disconnect();provider.destroy();});
+main().catch(()=>{console.error("Browser rehearsal failed; inspect fixture UI without sharing credentials.");process.exitCode=1;}).finally(async()=>{rl?.close();await context?.close();if(web)await new Promise(resolve=>web.close(resolve));if(profile)await fs.rm(profile,{recursive:true,force:true});if(buildDir)await fs.rm(buildDir,{recursive:true,force:true});await stop();await mongoose.disconnect();provider.destroy();});

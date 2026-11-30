@@ -1,5 +1,6 @@
 // Standalone, read-only Sepolia assessment. Not imported by the HTTP server.
-const {keccak256}=require("ethers");
+const {keccak256,Interface,zeroPadValue}=require("ethers");
+const events=new Interface(["event ProductRegistered(string indexed productId,address indexed manufacturer,string productHash,uint256 timestamp)","event ProductTransferred(string indexed productId,address indexed from,address indexed to,uint256 timestamp)","event SupplyChainEventAdded(string indexed productId,string eventType,address indexed from,address indexed to,uint256 timestamp)"]);
 const {verifyFinalizedReceipt}=require("./finalityService");
 const HASH=/^0x[0-9a-f]{64}$/;
 const ADDRESS=/^0x[0-9a-f]{40}$/;
@@ -46,17 +47,46 @@ async function openAdapter(url,expected,transport=fetch){
   const historical=await rpc("eth_getCode",[expected.contract,"0x"+number.toString(16)]);
   if(typeof historical!=="string"||!/^0x(?:[0-9a-f]{2})+$/i.test(historical)||keccak256(historical)!==expected.codeHash||(await block(number))?.hash!==blockHash)throw Error("Historical contract identity mismatch");
  }
- return Object.freeze({identity:expected,block,receipt,checkContractAt});
+ async function operationEvidence(hash,operation,final){
+  const r=await rpc("eth_getTransactionReceipt",[hash]);
+  if(!r||r.transactionHash!==hash||r.blockHash!==final.blockHash||quantity(r.blockNumber)!==final.blockNumber||quantity(r.status)!==1||r.from?.toLowerCase()!==operation.from||r.to?.toLowerCase()!==expected.contract||!Array.isArray(r.logs)||r.logs.length>1000)throw Error("Operation receipt mismatch");
+  const matches=r.logs.filter(l=>l.address?.toLowerCase()===expected.contract&&l.transactionHash===hash&&l.blockHash===final.blockHash&&quantity(l.blockNumber)===final.blockNumber&&l.removed===false&&JSON.stringify(l.topics)===JSON.stringify(operation.topics)&&l.data===operation.data);
+  if(matches.length!==1)throw Error("Missing or ambiguous expected contract event");
+  const index=quantity(matches[0].logIndex);
+  if(r.logs.filter(l=>quantity(l.logIndex)===index).length!==1)throw Error("Duplicate receipt log index");
+  const containing=await rpc("eth_getBlockByNumber",["0x"+final.blockNumber.toString(16),false]);
+  if(!containing||containing.hash!==final.blockHash||quantity(containing.number)!==final.blockNumber||!Array.isArray(containing.transactions)||containing.transactions.filter(t=>t===hash).length!==1)throw Error("Transaction absent from canonical block");
+  if((await block(final.blockNumber))?.hash!==final.blockHash)throw Error("Operation block changed");
+  return {index,blockHash:final.blockHash};
+ }
+ return Object.freeze({identity:expected,block,receipt,checkContractAt,operationEvidence});
 }
-async function assess(hash,{env=process.env,transport=fetch}={}){
+function validateOperation(operation){
+ if(!operation||Object.keys(operation).sort().join(",")!=="data,from,topics"||!ADDRESS.test(operation.from||"")||/^0x0{40}$/.test(operation.from)||!Array.isArray(operation.topics)||operation.topics.length<1||operation.topics.length>4||!operation.topics.every(t=>HASH.test(t))||typeof operation.data!=="string"||operation.data.length>32768||!/^0x(?:[a-f0-9]{2})*$/.test(operation.data))throw Error("Invalid reviewed operation evidence");
+ const event=events.getEvent(operation.topics[0]);if(!event||operation.topics.length!==event.inputs.filter(x=>x.indexed).length+1||operation.topics[2]!==zeroPadValue(operation.from,32))throw Error("Unrecognized or inconsistent ChainTrace event");
+ const decoded=events.decodeEventLog(event,operation.data,operation.topics);for(let i=0;i<decoded.length;i++)void decoded[i];
+ return operation;
+}
+async function assess(hash,{env=process.env,transport=fetch,operation}={}){
  const {hosts,identity}=config(env);
  if(!HASH.test(hash||""))throw Error("Historical transaction hash required");
+ if(operation!==undefined)validateOperation(operation);
  const [a,b]=await Promise.all(hosts.map(u=>openAdapter(u,identity,transport)));
  const result=await verifyFinalizedReceipt(a,b,hash);
  if(result.status==="FINALIZED"||result.status==="REVERTED"){
   await Promise.all([a.checkContractAt(result.blockNumber,result.blockHash),b.checkContractAt(result.blockNumber,result.blockHash)]);
   const again=await verifyFinalizedReceipt(a,b,hash);
   if(JSON.stringify(result)!==JSON.stringify(again))throw Error("Finality evidence changed during historical verification");
+ }
+ if(operation!==undefined){
+  if(result.status!=="FINALIZED")throw Error("Expected operation not finalized");
+  const [x,y]=await Promise.all([a.operationEvidence(hash,operation,result),b.operationEvidence(hash,operation,result)]);
+  if(JSON.stringify(x)!==JSON.stringify(y))throw Error("Operation providers disagree");
+  const final=await verifyFinalizedReceipt(a,b,hash);
+  if(JSON.stringify(final)!==JSON.stringify(result))throw Error("Operation finality changed");
+  const [againA,againB]=await Promise.all([a.operationEvidence(hash,operation,final),b.operationEvidence(hash,operation,final)]);
+  if(JSON.stringify(againA)!==JSON.stringify(x)||JSON.stringify(againB)!==JSON.stringify(y))throw Error("Operation evidence changed");
+  return {...result,eventVerified:true,logIndex:x.index};
  }
  return result;
 }

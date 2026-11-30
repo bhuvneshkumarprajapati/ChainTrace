@@ -1,0 +1,25 @@
+const assert=require("node:assert/strict");
+const {generateKeyPairSync,createHash,sign}=require("node:crypto");
+const {validate,REQUIRED,CHECKS}=require("../src/services/activationReadiness");
+const now=Date.now(),commit="a".repeat(40),roles=["SECURITY_REVIEWER","OPERATIONS_REVIEWER"];
+const keys=Object.fromEntries(roles.map(r=>[r,generateKeyPairSync("ed25519")]));
+const trust=Object.fromEntries(roles.map(r=>[r,keys[r].publicKey.export({type:"spki",format:"pem"})]));
+const observedAt=new Date(now-2000).toISOString();
+const artifacts=Object.fromEntries(Object.entries(REQUIRED).map(([id,kind])=>[id,Buffer.from(JSON.stringify({schema:1,kind,result:"PASS",commit,observedAt,checks:Object.fromEntries(CHECKS[id].map(k=>[k,"PASS"])),reference:"synthetic validator test only"}))]));
+const expectedTrustSha256=createHash("sha256").update(JSON.stringify(Object.fromEntries(roles.map(r=>[r,createHash("sha256").update(keys[r].publicKey.export({type:"spki",format:"der"})).digest("hex")])))).digest("hex");
+const m={schema:1,scope:"READINESS_REVIEW_ONLY",commit,createdAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+60000).toISOString(),evidence:Object.fromEntries(Object.entries(REQUIRED).map(([id,kind])=>[id,{kind,result:"PASS",commit,observedAt:new Date(now-2000).toISOString(),sha256:createHash("sha256").update(artifacts[id]).digest("hex")}]))};
+function input(manifest=m){const manifestBytes=Buffer.from(JSON.stringify(manifest));return {manifestBytes,artifacts,trust,expectedTrustSha256,expectedCommit:commit,now,signatures:Object.fromEntries(roles.map(r=>[r,sign(null,manifestBytes,keys[r].privateKey).toString("base64")]))};}
+const ok=validate(input());assert.equal(ok.state,"READY_FOR_SEPARATE_APPROVAL");assert.equal(ok.productionExecutionAuthorized,false);
+const blocked=x=>{const r=validate(x);assert.equal(r.state,"BLOCKED");assert.equal(r.productionExecutionAuthorized,false);};
+blocked({...input(),expectedCommit:"b".repeat(40)});blocked({...input(),artifacts:{...artifacts,browser:Buffer.from("tampered")}});blocked({...input(),signatures:{}});blocked({...input(),now:now+60001});
+blocked(input({...m,evidence:{...m.evidence,browser:{...m.evidence.browser,kind:"MOCKED"}}}));
+blocked(input({...m,evidence:{...m.evidence,sepolia:{...m.evidence.sepolia,result:"NOT_RUN"}}}));
+blocked(input({...m,evidence:{...m.evidence,wallet:{...m.evidence.wallet,observedAt:new Date(now-8*86400000).toISOString()}}}));
+const same=input();same.trust={SECURITY_REVIEWER:trust.SECURITY_REVIEWER,OPERATIONS_REVIEWER:trust.SECURITY_REVIEWER};same.signatures.OPERATIONS_REVIEWER=same.signatures.SECURITY_REVIEWER;blocked(same);
+blocked({...input(),manifestBytes:Buffer.from("{}")});
+blocked({...input(),expectedTrustSha256:"0".repeat(64)});blocked({...input(),expectedTrustSha256:undefined});
+const fake=Buffer.from(JSON.stringify({fixture:"browser"}));
+const bad=input({...m,evidence:{...m.evidence,browser:{...m.evidence.browser,sha256:createHash("sha256").update(fake).digest("hex")}}});bad.artifacts={...artifacts,browser:fake};blocked(bad);
+const noNetwork=JSON.parse(artifacts.browser);noNetwork.checks.wrong_network="NOT_RUN";
+const incomplete=Buffer.from(JSON.stringify(noNetwork));const bad2=input({...m,evidence:{...m.evidence,browser:{...m.evidence.browser,sha256:createHash("sha256").update(incomplete).digest("hex")}}});bad2.artifacts={...artifacts,browser:incomplete};blocked(bad2);
+console.log("PASS: signed exact-commit readiness manifest, distinct reviewers, artifact integrity, expiry, missing/mocked evidence rejection; no activation authorization");
