@@ -5,7 +5,7 @@ const { randomBytes } = require("node:crypto");
 const path = require("node:path");
 const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
-const { JsonRpcProvider, Wallet, NonceManager, ContractFactory, keccak256, toUtf8Bytes } = require("ethers");
+const { JsonRpcProvider, Wallet, ContractFactory, keccak256, verifyMessage } = require("ethers");
 const User = require("../src/models/User");
 const Product = require("../src/models/Product");
 const Intent = require("../src/models/BlockchainIntent");
@@ -52,7 +52,7 @@ async function start() {
 async function api(route, body, token, expected=200, base=prefix) {
   const response=await fetch(BASE+base+route,{method:body===undefined?"GET":"POST",
     headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},
-    ...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(25000)});
+    ...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:"error",signal:AbortSignal.timeout(25000)});
   const data=await response.json();
   if (expected!==null) assert.equal(response.status,expected,route+": "+JSON.stringify(data));
   return {status:response.status,...data};
@@ -62,14 +62,6 @@ async function login(user) {
   assert(r.token); return r.token;
 }
 async function fund(wallet) { await provider.send("hardhat_setBalance",[wallet.address,"0x56bc75e2d63100000"]); }
-async function sendPrepared(wallet, transaction, gasLimit=500000n) {
-  // Only generated, funded fixture keys sign; no server signing or public test keys.
-  assert.equal(BigInt(transaction.chainId),31337n);
-  assert.equal(lower(transaction.from),lower(wallet.address));
-  assert.equal(lower(transaction.to),lower(env.SIGNED_TEST_CONTRACT));
-  return wallet.sendTransaction({chainId:31337,to:transaction.to,data:transaction.data,value:0n,
-    nonce:Number(BigInt(transaction.nonce)),gasLimit});
-}
 async function seedUser(wallet,role,name){
  await fund(wallet);
  return User.create({name,email:name+"@example.invalid",password:await bcrypt.hash(password,4),role,
@@ -103,13 +95,17 @@ async function browser(genesis){
  const page=await context.newPage();await page.goto(origin);await page.waitForFunction(()=>window.ethereum?.isMetaMask===true,{},{timeout:30000});
  assert.deepEqual(await page.evaluate(()=>window.ethereum.request({method:"eth_accounts"})),[]);
  rl=createInterface({input:process.stdin,output:process.stdout});
- await rl.question("Create a NEW wallet in this disposable profile (never import an existing seed); add http://127.0.0.1:18545 chain 31337. Press Enter when ready: ");
+ await rl.question("Create a NEW wallet in this disposable profile (never import an existing seed); add http://127.0.0.1:18545 chain 31337. Press Enter when ready: ",{signal:AbortSignal.timeout(600000)});
  console.log("Approve the account connection in MetaMask.");
  const accounts=await bounded(page.evaluate(()=>window.ethereum.request({method:"eth_requestAccounts"})));
  assert.equal(accounts.length,1);
  assert.equal(BigInt(await page.evaluate(()=>window.ethereum.request({method:"eth_chainId"}))),31337n);
  const actual=await page.evaluate(()=>window.ethereum.request({method:"eth_getBlockByNumber",params:["0x0",false]}));
  assert.equal(actual.hash,genesis);
+ const challenge="ChainTrace disposable staging wallet proof; no transaction authorization; "+genesis+"; "+randomBytes(32).toString("hex");
+ console.log("Approve the disposable wallet ownership proof in MetaMask.");
+ const sig=await bounded(page.evaluate(({challenge,address})=>window.ethereum.request({method:"personal_sign",params:["0x"+Array.from(new TextEncoder().encode(challenge),b=>b.toString(16).padStart(2,"0")).join(""),address]}),{challenge,address:accounts[0]}));
+ assert.equal(lower(verifyMessage(challenge,sig)),lower(accounts[0]));
  return {page,address:accounts[0]};
 }
 async function prompt(page,plan,capability,mode){
@@ -123,7 +119,8 @@ async function prompt(page,plan,capability,mode){
  assert(/^0x[0-9a-f]{64}$/i.test(result.hash||""),"Expected transaction hash");return result.hash;
 }
 async function main(){
- assert.equal(process.env.CHAINTRACE_DISPOSABLE_FIXTURE,"1");assert.equal(process.env.CHAINTRACE_DISPOSABLE_BROWSER,"1");
+ assert.equal(process.env.CHAINTRACE_DISPOSABLE_FIXTURE,"1");assert.equal(process.env.CHAINTRACE_DISPOSABLE_BROWSER,"1");assert.equal(process.env.CHAINTRACE_BROWSER_ISOLATION_REVIEWED,"1");
+ assert.equal(process.env.NODE_ENV,"test");assert(!process.env.RENDER&&!process.env.VERCEL&&!process.env.RENDER_SERVICE_ID&&!process.env.VERCEL_ENV);
  assert.equal((await provider.getNetwork()).chainId,31337n);assert.equal(await provider.getBlockNumber(),0);
  const deployer=Wallet.createRandom().connect(provider);await fund(deployer);
  const contract=await new ContractFactory(artifact.abi,artifact.bytecode,deployer).deploy();await contract.waitForDeployment();
@@ -153,7 +150,8 @@ async function main(){
    try{await sendPreparedTransaction(prepared.transaction,cap,intent,window.ethereum,origin);return false;}catch{}
   }return true;
  },{prepared,cap});assert(blocked);
- await prompt(wallet.page,prepared,cap,"reject");assert.equal(await Product.countDocuments(),0);
+ const nonceBefore=await provider.getTransactionCount(wallet.address,"latest");
+ await prompt(wallet.page,prepared,cap,"reject");assert.equal(await Product.countDocuments(),0);assert.equal(await Event.countDocuments(),0);assert.equal(await Transaction.countDocuments(),0);assert.equal(await provider.getTransactionCount(wallet.address,"latest"),nonceBefore);assert.equal(await provider.getTransactionCount(wallet.address,"pending"),nonceBefore);
  const resumed=await api("/"+prepared.intent.id+"/resume",{password},token);
  const txHash=await prompt(wallet.page,resumed,cap,"approve");
  const mined=await provider.waitForTransaction(txHash,1,30000);assert.equal(mined.status,1);

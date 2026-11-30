@@ -13,19 +13,19 @@ function mock(mode="ok"){return async(url,req)=>{
  switch(q.method){
  case "eth_chainId":result=mode==="wrongchain"&&b?"0x1":"0xaa36a7";break;
  case "eth_getBlockByNumber":{const n=q.params[0]==="finalized"?(b?9:10):Number(BigInt(q.params[0]));result={number:"0x"+n.toString(16),hash:H(mode==="diverge"&&b&&n===9?99:n),parentHash:H(Math.max(0,n-1))};break;}
- case "eth_getCode":result=mode==="wrongcode"&&b?"0x6001":code;break;
+ case "eth_getCode":result=(mode==="wrongcode"&&b||mode==="historicalcode"&&q.params[1]==="0x8")?"0x6001":code;break;
  case "eth_getTransactionReceipt":result=mode==="missing"&&b?null:{transactionHash:hash,blockHash:H(8),blockNumber:"0x8",status:"0x1"};break;
  default:throw Error("Unexpected RPC "+q.method);
  }
  if(mode==="timeout"&&b)throw Error("Timeout");
- return {ok:true,json:async()=>({jsonrpc:"2.0",id:q.id,result})};
+ return new Response(mode==="oversize"?" ".repeat(2*1024*1024+1):JSON.stringify({jsonrpc:"2.0",id:q.id,result}),{status:200});
 };}
 async function main(){
  const rows=[{_id:"1".padStart(24,"0"),walletAddress:a,walletProof:{address:a,verifiedAt:new Date()}},{_id:"2".padStart(24,"0"),walletAddress:a.toUpperCase()},{_id:"3".padStart(24,"0"),walletAddress:""}];
  assert.deepEqual(plan(rows).map(x=>x.status),["CONFLICT","CONFLICT","UNBOUND"]);
  assert.throws(()=>plan([rows[0],rows[0]]));assert.throws(()=>config({...env,NODE_ENV:"production"}));assert.throws(()=>config({...env,RENDER:"true"}));assert.throws(()=>config({...env,SEPOLIA_READ_RPC_B:env.SEPOLIA_READ_RPC_A}));assert.throws(()=>config({...env,SEPOLIA_READ_RPC_A:"http://127.0.0.1:8545"}));
  assert.equal((await assess(hash,{env,transport:mock()})).status,"FINALIZED");
- for(const mode of ["wrongchain","wrongcode","diverge","missing","timeout"])await assert.rejects(assess(hash,{env,transport:mock(mode)}));
+ for(const mode of ["wrongchain","wrongcode","historicalcode","diverge","missing","timeout","oversize"])await assert.rejects(assess(hash,{env,transport:mock(mode)}));
  assert(calls.every(m=>["eth_chainId","eth_getBlockByNumber","eth_getCode","eth_getTransactionReceipt"].includes(m)));
  console.log("PASS: synthetic wallet plan, read-only RPC allowlist, independent endpoint configuration, chain/code pins and provider disagreement");
 }

@@ -36,6 +36,8 @@ async function main(){
  const dry=await backfill.rehearsal();assert.deepEqual(dry.counts,{ELIGIBLE:1,UNBOUND:1,CONFLICT:2,INELIGIBLE:1});
  const registry=mongoose.connection.db.collection("walletbindings");
  assert.equal(await registry.countDocuments(),0);
+ const stray={_id:"account:"+String(account1),kind:"ACCOUNT",account:String(account1),address:extra};await registry.insertOne(stray);
+ await assert.rejects(backfill.rehearsal({apply:true}),/Unexpected or conflicting/);assert.equal(await registry.countDocuments(),1);await registry.deleteOne({_id:stray._id});
  // Abort a real transaction after reserving a wallet; no partial bindings.
  await assert.rejects(bindings.atomic(async session=>{await bindings.claimVerified(e._id,session);throw Error("fixture injected failure");}));
  assert.equal(await registry.countDocuments(),0);
@@ -92,15 +94,20 @@ async function main(){
  const cp=await checkpoints.findOne({_id:{$ne:"fixture-identity"}});
  // Force a real Mongo validation failure while committing findings. Checkpoint and issue writes must roll back together.
  await mongoose.connection.db.command({collMod:"reconciliationissues",validator:{type:{$eq:"IMPOSSIBLE_FIXTURE_TYPE"}},validationLevel:"strict",validationAction:"error"});
- try{await assert.rejects(reconciliation.runBatch());assert.equal((await checkpoints.findOne({_id:cp._id})).revision,cp.revision);assert.equal(await mongoose.connection.db.collection("reconciliationissues").countDocuments(),0);}
+ try{await assert.rejects(reconciliation.runBatch());const after=await checkpoints.findOne({_id:cp._id});assert.equal(after.revision,cp.revision);assert.equal(after.number,cp.number);assert.equal(after.hash,cp.hash);assert.equal(after.state,cp.state);assert.equal(await mongoose.connection.db.collection("reconciliationissues").countDocuments(),0);}
  finally{await mongoose.connection.db.command({collMod:"reconciliationissues",validator:{}});}
  const concurrent=await Promise.allSettled([reconciliation.runBatch(),reconciliation.runBatch()]);
  assert(concurrent.some(x=>x.status==="fulfilled"));
+ for(const x of concurrent)if(x.status==="rejected")assert.match(String(x.reason),/Concurrent checkpoint update/);
+ const committed=await checkpoints.findOne({_id:cp._id});assert.equal(committed.revision,cp.revision+concurrent.filter(x=>x.status==="fulfilled").length);
  const second=await reconciliation.runBatch();assert(second.number>first.number);
  const issues=mongoose.connection.db.collection("reconciliationissues");
  assert(await issues.findOne({type:"UNTRACKED_TRANSACTION"}));assert(await issues.findOne({type:"OWNERSHIP_MISMATCH"}));
  assert.equal(String((await Product.findById(row._id)).currentOwner),String(u._id));
  const count=await issues.countDocuments();await reconciliation.runBatch();assert.equal(await issues.countDocuments(),count);
+ const stable=await checkpoints.findOne({_id:cp._id});const originalRPC=process.env.HARDENING_TEST_RPC;process.env.HARDENING_TEST_RPC="http://127.0.0.1:1/";
+ try{await assert.rejects(reconciliation.runBatch());}finally{process.env.HARDENING_TEST_RPC=originalRPC;}
+ assert.deepEqual(await checkpoints.findOne({_id:cp._id}),stable);
  // A pre-operation backfill cannot be replayed after real chain activity.
  await assert.rejects(backfill.rehearsal({apply:true}));
  // Simulate rolling back the software process, not the blockchain. Keep canonical evidence and stale ownership quarantined.
