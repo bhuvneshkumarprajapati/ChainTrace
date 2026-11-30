@@ -11,6 +11,7 @@ const Audit=require("../models/AuditLog");
 const Intent=require("../models/BlockchainIntent");
 const Reservation=require("../models/OperationReservation");
 const policy=require("../services/signedOperationPolicy");
+const bindings=require("../services/walletBindingService");
 const {normalize}=require("../services/walletMigrationService");
 const {generateProductHash}=require("../services/productHashService");
 const {openChain,dataFor,unsigned}=require("../services/signedTransactionService");
@@ -56,6 +57,8 @@ async function accounts(i,session){
  return {actor,receiver,p};
 }
 async function locks(i,session){
+ await bindings.assertBound(i.actor,i.source,session);
+ if(i.recipient)await bindings.assertBound(i.recipient,i.destination,session);
  for(const key of [productKey(i.productId),signerKey(i)]){
   if(!await Reservation.exists({_id:key,intent:i._id,actor:i.actor}).session(session||null))throw fail("Operation reservation lost");
  }
@@ -140,6 +143,10 @@ router.post("/prepare",run(async(req,chain)=>{
   await Reservation.create([{_id:productKey(productId),intent:i._id,actor:i.actor,kind:"PRODUCT"},
    {_id:signerKey(i),intent:i._id,actor:i.actor,kind:"SIGNER"}],{session,ordered:true});
   const current=await accounts(i,session);
+  await bindings.claimVerified(i.actor,session);
+  if(i.recipient)await bindings.claimVerified(i.recipient,session);
+  await bindings.assertBound(i.actor,i.source,session);
+  if(i.recipient)await bindings.assertBound(i.recipient,i.destination,session);
   if(current.actor.password!==actor.password)throw fail("Credentials changed");
   await checkHistory(i,chain,session);
   Object.assign(i,await chain.checkBefore(i));i.data=dataFor(i);i.signingExpiresAt=new Date(Date.now()+300000);

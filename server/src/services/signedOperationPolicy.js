@@ -2,7 +2,7 @@ const migration = require("./migrationExecutionPolicy");
 const { normalize, validDestination } = require("./walletMigrationService");
 function enabled(env=process.env) {
   return env.NODE_ENV==="test" && env.USER_SIGNED_OPERATIONS_ENABLED==="true" &&
-    env.WALLET_MIGRATION_EXECUTION_ENABLED!=="true" && !env.RENDER && !env.RENDER_SERVICE_ID && !env.VERCEL && !env.VERCEL_ENV;
+    env.WALLET_MIGRATION_EXECUTION_ENABLED!=="true" && env.SECURITY_HARDENING_FIXTURE!=="true" && !env.RENDER && !env.RENDER_SERVICE_ID && !env.VERCEL && !env.VERCEL_ENV;
 }
 function localConfig(env=process.env) {
   if(!enabled(env)) throw Error("User-signed execution disabled");
