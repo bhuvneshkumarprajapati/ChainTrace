@@ -19,12 +19,35 @@ function assemble(id,rawBytes,review,{commit,now=Date.now()}){
  const raw=JSON.parse(rawBytes.toString("utf8"));
  if(!exact(raw,["schema","id","source","commit","observedAt","checks","result","details","productionExecutionAuthorized"])||raw.schema!==1||raw.id!==id||raw.source!==REQUIRED[id]||raw.commit!==commit||raw.productionExecutionAuthorized!==false||!exact(raw.checks,CHECKS[id])||!Object.values(raw.checks).every(v=>["PASS","NOT_RUN","UNVERIFIED"].includes(v))||raw.result!==(Object.values(raw.checks).every(v=>v==="PASS")?"PASS":"BLOCKED"))throw Error("Wrong or simulated observation");
  const when=timestamp(raw.observedAt);if(when>now||now-when>7*86400000)throw Error("Stale observation");
- if(!exact(review,["rawSha256","reference","manualChecks"])||review.rawSha256!==sha(rawBytes)||typeof review.reference!=="string"||review.reference.trim().length<12||review.reference.length>1024||!review.manualChecks||typeof review.manualChecks!=="object"||Array.isArray(review.manualChecks))throw Error("Review missing");
+ if(!exact(review,id==="smoke"?["rawSha256","reference","manualChecks","deploymentBinding"]:["rawSha256","reference","manualChecks"])||review.rawSha256!==sha(rawBytes)||typeof review.reference!=="string"||review.reference.trim().length<12||review.reference.length>1024||!review.manualChecks||typeof review.manualChecks!=="object"||Array.isArray(review.manualChecks))throw Error("Review missing");
+ if(id==="browser"&&(!raw.details||raw.details.fixtureOnly!==true||raw.details.harnessCompleted!==true||typeof raw.details.extensionVersion!=="string"||!DIGEST.test(raw.details.extensionTreeSha256||"")))throw Error("Incomplete browser execution");
+ if(id==="backup"&&(!raw.details||raw.details.fixtureOnly!==true||raw.details.distinctMongoInstances!==true||raw.details.productionRecoveryCertified!==false||!DIGEST.test(raw.details.archiveSha256||"")||!Number.isSafeInteger(raw.details.archiveBytes)||raw.details.archiveBytes<1))throw Error("Incomplete recovery evidence");
+ if(id==="wallet"&&(!raw.details||raw.details.scope!=="AUTHORIZED_OFFLINE_EXPORT"||raw.details.allAccountsEligible!==true||raw.details.migrationAuthorized!==false||!DIGEST.test(raw.details.exportSha256||"")||!DIGEST.test(raw.details.approvalSha256||"")))throw Error("Incomplete approved inventory");
+ if(id==="sepolia"&&(!raw.details||raw.details.chainId!==11155111||!/^0x[a-f0-9]{40}$/.test(raw.details.contract||"")||!["genesisHash","codeHash","transactionHash","blockHash"].every(k=>/^0x[a-f0-9]{64}$/.test(raw.details[k]||""))||!DIGEST.test(raw.details.operationSha256||"")||!Number.isSafeInteger(raw.details.blockNumber)||raw.details.blockNumber<1||!Number.isSafeInteger(raw.details.logIndex)||raw.details.logIndex<0))throw Error("Incomplete live finality evidence");
+ if(id==="smoke"){
+  const d=raw.details;const binding=review.deploymentBinding;
+  if(!d||!exact(binding,["before","after"])||d.commitBinding!=="EXTERNAL_DEPLOYMENT_REVIEW_REQUIRED")throw Error("Deployment review missing");
+  const start=timestamp(d.startedAt),finish=timestamp(d.finishedAt);
+  if(start>finish||finish-start>120000||finish>now)throw Error("Invalid smoke interval");
+  for(const [name,b] of Object.entries(binding)){
+   if(!exact(b,["observedAt","githubCommit","renderCommit","renderDeployId","renderStatus","vercelCommit","vercelDeploymentId","vercelAliasDeploymentId","vercelState"])||b.githubCommit!==commit||b.renderCommit!==commit||b.vercelCommit!==commit||b.renderStatus!=="live"||b.vercelState!=="READY"||!/^dep-[a-z0-9]+$/.test(b.renderDeployId)||!/^dpl_[A-Za-z0-9]+$/.test(b.vercelDeploymentId)||b.vercelAliasDeploymentId!==b.vercelDeploymentId)throw Error("Deployment mismatch");
+   const t=timestamp(b.observedAt);if(t>now||(name==="before"?(t>start||start-t>300000):(t<finish||t-finish>300000)))throw Error("Deployment observation timing");
+  }
+  if(binding.before.renderDeployId!==binding.after.renderDeployId||binding.before.vercelDeploymentId!==binding.after.vercelDeploymentId)throw Error("Deployment changed");
+ }
  const checks={...raw.checks};
  for(const [key,value] of Object.entries(review.manualChecks)){if(!MANUAL[id].includes(key)||!["NOT_RUN","UNVERIFIED"].includes(checks[key])||value!=="PASS")throw Error("Cannot override observed result");checks[key]=value;}
  if(!CHECKS[id].every(k=>checks[k]==="PASS"))throw Error("Unresolved observations");
  // Reference binds the raw bytes; reviewers must inspect that exact retained report and manual evidence.
- return {schema:1,kind:REQUIRED[id],result:"PASS",commit,observedAt:raw.observedAt,checks,reference:"sha256:"+sha(rawBytes)+" "+review.reference};
+ return {schema:1,kind:REQUIRED[id],result:"PASS",commit,observedAt:raw.observedAt,checks,reference:"sha256:"+sha(rawBytes)+" review-sha256:"+sha(JSON.stringify(review))+" "+review.reference};
+}
+function verifyBundle(artifacts,rawReports,reviews,commit,now=Date.now()){
+ if(!exact(artifacts,Object.keys(REQUIRED))||!exact(rawReports,Object.keys(REQUIRED))||!exact(reviews,Object.keys(REQUIRED)))throw Error("Missing underlying evidence");
+ for(const id of Object.keys(REQUIRED)){
+  const rebuilt=assemble(id,rawReports[id],reviews[id],{commit,now});
+  const supplied=JSON.parse(artifacts[id].toString("utf8"));
+  if(!exact(supplied,Object.keys(rebuilt))||!Object.keys(rebuilt).every(k=>JSON.stringify(supplied[k])===JSON.stringify(rebuilt[k])))throw Error("Artifact does not match raw report and review: "+id);
+ }
 }
 function manifest(artifacts,commit,now=Date.now()){
  if(!commitValid(commit)||!exact(artifacts,Object.keys(REQUIRED)))throw Error("Missing artifacts");
@@ -37,4 +60,4 @@ function manifest(artifacts,commit,now=Date.now()){
  }
  return {schema:1,scope:"READINESS_REVIEW_ONLY",commit,createdAt:new Date(now).toISOString(),expiresAt:new Date(expiry).toISOString(),evidence};
 }
-module.exports={MANUAL,sha,exact,commitValid,timestamp,offline,observation,assemble,manifest,CHECKS,REQUIRED,DIGEST};
+module.exports={verifyBundle,MANUAL,sha,exact,commitValid,timestamp,offline,observation,assemble,manifest,CHECKS,REQUIRED,DIGEST};

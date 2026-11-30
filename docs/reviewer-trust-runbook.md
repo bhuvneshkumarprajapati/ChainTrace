@@ -5,3 +5,5 @@ Both reviewers independently inspect exact raw evidence, artifact digests, candi
 
 NODE_ENV=test node server/scripts/check-pilot-readiness.js /local/evidence /local/trusted-reviewers.json EXPECTED_COMMIT EXPECTED_TRUST_SHA256 /local/owner-public.pem EXPECTED_OWNER_SPKI_SHA256
 Success means PILOT_PLAN_REVIEWED_ONLY, productionExecutionAuthorized:false. No runtime integration. Project owner approval here approves a plan only; later separate authorization and reviewed implementation are mandatory before any execution.
+
+Keep all eight raw reports and review JSON files in the evidence directory for revalidation, plus cohort.json and product-scope.json. Review trust pins must be obtained through a separately approved registry; no live trust provisioning or reviewer signature was performed. A signed summary alone cannot satisfy pilot review.

@@ -18,12 +18,13 @@ function valid(body,type,ct){
 }
 async function smoke(commit,{transport=fetch,now=Date.now(),source="SIMULATED"}={}){
  if(!commitValid(commit))throw Error("Invalid expected commit");
- const checks={},details={};
+ const checks={},details={};const startedAt=new Date(now).toISOString();
+ if(transport!==fetch&&source!=="SIMULATED")throw Error("Injected transport must be simulated");
  for(const [id,url,status,type] of routes){try{const r=await transport(url,{method:"GET",redirect:"error",credentials:"omit",cache:"no-store",headers:{Accept:type==="html"?"text/html":"application/json"},signal:AbortSignal.timeout(10000)});
- const pass=r.status===status&&!r.redirected&&(!r.url||r.url===url)&&valid(await boundedBody(r),type,r.headers.get("content-type")||"");
+ const body=await boundedBody(r);const pass=r.status===status&&!r.redirected&&(source==="SIMULATED"?!r.url||r.url===url:r.url===url)&&valid(body,type,r.headers.get("content-type")||"");
  checks[id]=pass?"PASS":"FAIL";details[id]={httpStatus:r.status};
  }catch{checks[id]="UNVERIFIED";details[id]={httpStatus:null};}}
  // HTTP bodies lack a runtime commit identity. Independently verify deployment metadata before review.
- return observation("smoke",commit,checks,{source,now,details:{...details,commitBinding:"EXTERNAL_DEPLOYMENT_REVIEW_REQUIRED"}});
+ return observation("smoke",commit,checks,{source,now,details:{...details,startedAt,finishedAt:new Date(Math.max(now,Date.now())).toISOString(),commitBinding:"EXTERNAL_DEPLOYMENT_REVIEW_REQUIRED"}});
 }
 module.exports={smoke,routes};

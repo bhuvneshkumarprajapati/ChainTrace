@@ -33,7 +33,7 @@ function validate({manifestBytes,artifacts,signatures,trust,expectedTrustSha256,
    const item=m.evidence[id],blob=artifacts[id];
    if(!exact(item,["kind","result","commit","observedAt","sha256"])||item.kind!==kind||item.result!=="PASS"||item.commit!==expectedCommit||!DIGEST.test(item.sha256)||!Buffer.isBuffer(blob)||!blob.length||blob.length>4*1024*1024||sha256(blob)!==item.sha256)return reject("EVIDENCE_MISMATCH:"+id);
    if(!evidenceMatches(blob,item,id))return reject("EVIDENCE_CONTENT:"+id);
-   const observed=time(item.observedAt);if(observed>created||now-observed>maxAge)return reject("STALE_EVIDENCE:"+id);
+   const observed=time(item.observedAt);if(observed>created||now-observed>maxAge||expiry>observed+maxAge)return reject("STALE_EVIDENCE:"+id);
   }
   // Two independently trusted reviewers attest the EXACT bytes, not mutable checkbox state.
   const roles=["SECURITY_REVIEWER","OPERATIONS_REVIEWER"];

@@ -3,7 +3,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # Never accept caller-supplied database/RPC endpoints or deployment credentials.
 [[ "${NODE_ENV:-}" != production && -z "${RENDER:-}${RENDER_SERVICE_ID:-}${VERCEL:-}${VERCEL_ENV:-}" ]] || { echo "Hosted/production fixture refused"; exit 1; }
-git diff --quiet && git diff --cached --quiet || { echo "Use an unchanged tracked checkout"; exit 1; }
+git diff --quiet && git diff --cached --quiet && [[ -z "$(git ls-files --others --exclude-standard)" ]] || { echo "Use an unchanged clean checkout"; exit 1; }
+fixture_commit="$(git rev-parse HEAD)"
+[[ "$fixture_commit" =~ ^[a-f0-9]{40}$ ]]
+if [[ -n "${CHAINTRACE_EXPECTED_CHECKOUT:-}" ]]; then
+  [[ "$fixture_commit" == "$CHAINTRACE_EXPECTED_CHECKOUT" ]] || { echo "Evidence checkout mismatch"; exit 1; }
+fi
+if [[ "${1:-}" == browser ]]; then
+  [[ "$#" == 4 && "${CHAINTRACE_DISPOSABLE_BROWSER:-}" == 1 && "${CHAINTRACE_BROWSER_ISOLATION_REVIEWED:-}" == 1 && "${CHAINTRACE_EXTENSION_TREE_SHA256:-}" =~ ^[a-f0-9]{64}$ ]] || { echo "Browser preflight refused"; exit 1; }
+fi
 for file in .env server/.env blockchain/.env; do
   [[ ! -e "$file" && ! -L "$file" ]] || { echo "Use a clean disposable checkout without environment files"; exit 1; }
 done
@@ -63,8 +71,7 @@ if [[ "${1:-}" == backup ]]; then
   done
   [[ "$ready" = 1 ]]
 fi
-fixture_commit="$(git rev-parse HEAD)"
-[[ "$fixture_commit" =~ ^[a-f0-9]{40}$ ]]
+[[ "$(git rev-parse HEAD)" == "$fixture_commit" ]] && git diff --quiet && git diff --cached --quiet || { echo "Fixture checkout changed"; exit 1; }
 # Pass only a minimal environment; no production credentials enter the harness.
 case "${1:-migration}" in
   migration) test_file=walletMigration.integration.test.js ;;
@@ -77,7 +84,7 @@ case "${1:-migration}" in
 esac
 if [[ "${1:-}" == browser ]]; then
   [[ "$#" == 4 && "${CHAINTRACE_DISPOSABLE_BROWSER:-}" == 1 && "${CHAINTRACE_BROWSER_ISOLATION_REVIEWED:-}" == 1 ]]
-  env -i PATH="$PATH" HOME="$HOME" DISPLAY="${DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-}" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_DISPOSABLE_BROWSER=1 CHAINTRACE_BROWSER_ISOLATION_REVIEWED=1 CHAINTRACE_EXTENSION_TREE_SHA256="${CHAINTRACE_EXTENSION_TREE_SHA256:-}" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node "server/tests/$test_file" "$2" "$3" "$4"
+  env -i PATH="$PATH" HOME="$HOME" DISPLAY="${DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-}" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_DISPOSABLE_BROWSER=1 CHAINTRACE_BROWSER_ISOLATION_REVIEWED=1 CHAINTRACE_EXTENSION_TREE_SHA256="${CHAINTRACE_EXTENSION_TREE_SHA256:-}" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" CHAINTRACE_BROWSER_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" node "server/tests/$test_file" "$2" "$3" "$4"
 elif [[ "${1:-}" == backup ]]; then
   env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_BACKUP_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" CHAINTRACE_RESTORE_CONTAINER="$restore_id" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node "server/tests/$test_file"
 else
