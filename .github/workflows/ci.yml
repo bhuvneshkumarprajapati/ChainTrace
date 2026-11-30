@@ -33,6 +33,17 @@ jobs:
         run: npm ci
         working-directory: server
 
+      - name: Assess backend npm dependencies and proposed Docker lock alignment
+        run: node scripts/release-dependency-audit.cjs server
+      - name: Reproduce current Docker dependency pins
+        shell: bash
+        run: |
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          cp server/package.json server/package-lock.json "$tmp/"
+          (cd "$tmp" && npm pkg set 'overrides.body-parser=2.4.0' 'dependencies.mongoose=8.24.7' && npm install --package-lock-only --ignore-scripts --no-audit --no-fund)
+          node scripts/release-dependency-audit.cjs "$tmp" server/package-lock.json
+
       - name: Run backend tests
         run: npm test
         working-directory: server
@@ -58,6 +69,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Assess frontend npm dependencies
+        run: node scripts/release-dependency-audit.cjs .
+
       - name: Build frontend
         run: npm run build
 
@@ -82,6 +96,9 @@ jobs:
       - name: Install blockchain dependencies
         run: npm ci
         working-directory: blockchain
+
+      - name: Assess blockchain tooling dependencies
+        run: node scripts/release-dependency-audit.cjs blockchain
 
       - name: Run Hardhat tests
         run: npm test
