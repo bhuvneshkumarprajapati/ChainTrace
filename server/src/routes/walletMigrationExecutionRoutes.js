@@ -15,10 +15,13 @@ const { createChain, unsignedTransaction } = require("../services/migrationTrans
 
 const router = express.Router();
 function configForLocalDb() {
+  const local = policy.localDatabaseConfig();
   const config = policy.isolatedConfig(process.env, mongoose.connection.name);
-  const hosts = mongoose.connection.getClient()?.options?.hosts;
-  if (!Array.isArray(hosts) || !hosts.length || hosts.some(h => !["localhost", "127.0.0.1", "::1", "[::1]"].includes(h.host)))
-    throw Error("Loopback test database required");
+  const options = mongoose.connection.getClient()?.options;
+  const hosts = options?.hosts;
+  if (local.dbName !== mongoose.connection.name || options?.directConnection !== true || options?.replicaSet !== local.replicaSet ||
+      !Array.isArray(hosts) || hosts.length !== 1 || !["127.0.0.1", "::1", "[::1]"].includes(hosts[0].host))
+    throw Error("Direct loopback test database required");
   return config;
 }
 const LOCK = "isolated:global";
@@ -44,7 +47,7 @@ async function load(req) {
   if (!mongoose.isValidObjectId(req.params.id)) throw fail("Migration not found",404);
   const m = await Migration.findOne({ _id: req.params.id, user: req.user._id }).select("+nonce").lean();
   if (!m) throw fail("Migration not found",404);
-  if (m.chainId !== req.config.chainId || m.contract !== req.config.contract || m.codeHash !== req.config.codeHash)
+  if (m.chainId !== req.config.chainId || m.contract !== req.config.contract || m.codeHash !== req.config.codeHash || m.genesisHash !== req.genesisHash)
     throw fail("Migration configuration changed");
   return m;
 }
@@ -76,6 +79,7 @@ function endpoint(fn) {
     try {
       req.config = configForLocalDb();
       chain = await createChain(req.config);
+      req.genesisHash = chain.genesisHash;
       res.set("Cache-Control","no-store");
       return res.json({ success: true, ...await fn(req,chain) });
     } catch (error) {
@@ -86,6 +90,7 @@ function endpoint(fn) {
   };
 }
 router.use((req,res,next) => {
+  res.set("Cache-Control","no-store");
   try { configForLocalDb(); next(); }
   catch { res.status(403).json({ success:false, migrationAuthorized:false, message:"Migration execution disabled outside isolated test mode" }); }
 });
@@ -100,7 +105,7 @@ router.post("/prepare",endpoint(async (req,chain) => {
   const rows = await owned(user._id);
   if (!rows.length || rows.length > policy.MAX_PRODUCTS) throw fail("Unsupported inventory size; manual review required");
   const m = { _id: new mongoose.Types.ObjectId(), user:user._id, source,destination, chainId:req.config.chainId,
-    contract:req.config.contract, codeHash:req.config.codeHash, nonce:randomBytes(32).toString("hex"),
+    contract:req.config.contract, codeHash:req.config.codeHash, genesisHash:chain.genesisHash, nonce:randomBytes(32).toString("hex"),
     authorizationExpiresAt:new Date(Date.now()+300000), state:"REQUESTED",
     products:planProducts(rows).map(p=>({...p,state:"PLANNED"})) };
   await chain.reconcile(m);
@@ -130,6 +135,14 @@ router.post("/:id/authorize",endpoint(async (req,chain) => {
   });
   return { state:"AUTHORIZED" };
 }));
+router.get("/active",endpoint(async req => {
+  const lock=await Reservation.findOne({_id:LOCK,user:req.user._id}).lean();
+  if (!lock) return {migration:null};
+  req.params.id=String(lock.migration);
+  const m=await load(req);
+  return {migration:view(m), ...(m.state==="REQUESTED" ? {
+    sourceMessage:policy.authorizationMessage(m,"source"),destinationMessage:policy.authorizationMessage(m,"destination")} : {})};
+}));
 router.get("/:id",endpoint(async req => {
   const m = await load(req);
   return { migration:view(m), ...(m.state==="REQUESTED" ? {
@@ -140,13 +153,25 @@ router.post("/:id/transaction/prepare",endpoint(async (req,chain) => {
   if (!["AUTHORIZED","EXECUTING"].includes(m.state) || Date.now() >= new Date(m.authorizationExpiresAt).getTime())
     throw fail("Authorization expired or migration blocked; recovery review required");
   const p = m.products.find(p=>p.productId===req.body?.productId);
+  if (p?.state === "PREPARED" && m.state === "EXECUTING") {
+    if (!await chain.canReissue(m,p)) throw fail("Resolve outstanding transaction first");
+    await chain.reconcile(m,m.products.filter(p=>p.state==="CONFIRMED").map(p=>p.productId));
+    // Read back the same committed attempt after a lost HTTP response. Never issue a new nonce.
+    await atomic(async session => {
+      await locked(m,session);
+      const current=await Migration.exists({_id:m._id,revision:m.revision,state:"EXECUTING"}).session(session);
+      if (!current || Date.now() >= new Date(m.authorizationExpiresAt).getTime()) throw fail("Attempt changed or expired");
+    });
+    return {transaction:unsignedTransaction(m,p),productId:p.productId};
+  }
   if (!p || p.state!=="PLANNED" || m.products.some(p=>["PREPARED","SUBMITTED"].includes(p.state))) throw fail("Resolve outstanding transaction first");
   await chain.reconcile(m,m.products.filter(p=>p.state==="CONFIRMED").map(p=>p.productId));
-  await change(m,{state:"EXECUTING",everPrepared:true,products:m.products.map(x=>x.productId===p.productId?{...x,state:"PREPARED"}:x)},
-    "WALLET_MIGRATION_TX_PREPARED",{productId:p.productId},async()=>{
+  const prepared={...p,...await chain.prepareAttempt(m),attemptId:randomBytes(32).toString("hex"),state:"PREPARED"};
+  await change(m,{state:"EXECUTING",everPrepared:true,products:m.products.map(x=>x.productId===p.productId?prepared:x)},
+    "WALLET_MIGRATION_TX_PREPARED",{productId:p.productId,attemptId:prepared.attemptId,transactionNonce:prepared.transactionNonce},async()=>{
       if (Date.now() >= new Date(m.authorizationExpiresAt).getTime()) throw fail("Authorization expired");
     });
-  return { transaction:unsignedTransaction(m,p), productId:p.productId };
+  return { transaction:unsignedTransaction(m,prepared), productId:p.productId };
 }));
 router.post("/:id/transaction",endpoint(async (req,chain) => {
   const m = await load(req);
@@ -154,26 +179,34 @@ router.post("/:id/transaction",endpoint(async (req,chain) => {
   const p = m.products.find(p=>p.productId===req.body?.productId);
   const hash = normalize(req.body?.transactionHash);
   if (!p || !["PREPARED","SUBMITTED","REVERTED","CONFIRMED"].includes(p.state) || !/^0x[0-9a-f]{64}$/.test(hash)) throw fail("Invalid transaction submission",400);
-  // Re-submitting the same hash is idempotent. A different hash is allowed only
-  // after independent validation of the exact calldata and sender.
+  // A replacement must have the same prepared attempt identity and account nonce.
+  // Confirmed/reverted receipts are never silently overwritten with another hash.
+  if (["CONFIRMED","REVERTED"].includes(p.state) && p.transactionHash !== hash) throw fail("Resolved receipt cannot be replaced; recovery review required");
   let result;
   try { result = await chain.inspect(m,p,hash); }
   catch { throw fail("Transaction not independently verified; retain reservation and retry"); }
+  const resolved = ["CONFIRMED","REVERTED"].includes(p.state);
+  const changedReceipt = resolved && (result.state !== p.state || result.blockHash !== p.blockHash);
+  if (changedReceipt) {
+    await change(m,{state:"RECOVERY_REQUIRED"},"WALLET_MIGRATION_RECOVERY_REQUIRED",{reason:"RESOLVED_RECEIPT_CHANGED",productId:p.productId,transactionHash:hash});
+    throw fail("Resolved receipt changed; manual recovery required");
+  }
+  if (p.transactionHash === hash && p.state === result.state) return {state:m.state,transactionState:p.state};
   const state = result.state==="REVERTED" ? "RECOVERY_REQUIRED" : m.state==="RECOVERY_REQUIRED" ? "RECOVERY_REQUIRED" : "EXECUTING";
-  const next = {...p,...result,transactionHash:hash};
+  const next = {...p,blockHash:undefined,blockNumber:undefined,...result,transactionHash:hash};
   await change(m,{state,products:m.products.map(x=>x.productId===p.productId?next:x)},
     result.state==="CONFIRMED"?"WALLET_MIGRATION_TX_CONFIRMED":result.state==="REVERTED"?"WALLET_MIGRATION_RECOVERY_REQUIRED":"WALLET_MIGRATION_TX_SUBMITTED",
-    {productId:p.productId,transactionHash:hash,blockNumber:result.blockNumber,blockHash:result.blockHash},async session=>{
+    {productId:p.productId,attemptId:p.attemptId,transactionHash:hash,blockNumber:result.blockNumber,blockHash:result.blockHash},async session=>{
       const key=txKey(hash);
       const reservation=await Reservation.findById(key).session(session);
-      if (reservation && String(reservation.migration)!==String(m._id)) throw fail("Transaction already used");
-      if (!reservation) await Reservation.create([{_id:key,migration:m._id,user:m.user,kind:"TRANSACTION"}],{session});
+      if (reservation && (String(reservation.migration)!==String(m._id) || reservation.productId!==p.productId || reservation.attemptId!==p.attemptId)) throw fail("Transaction already used");
+      if (!reservation) await Reservation.create([{_id:key,migration:m._id,user:m.user,kind:"TRANSACTION",productId:p.productId,attemptId:p.attemptId}],{session});
     });
   return { state, transactionState:result.state };
 }));
 router.post("/:id/renew",endpoint(async (req,chain) => {
   const m = await load(req);
-  if (!["AUTHORIZED","EXECUTING","RECOVERY_REQUIRED"].includes(m.state) || m.products.some(p=>["PREPARED","SUBMITTED"].includes(p.state)))
+  if (!policy.canRenew(m))
     throw fail("Resolve outstanding transactions before renewal");
   const user = await account(m.user);
   if (!user || !await passwordOK(user,req.body?.password)) throw fail("Reauthentication failed",403);
@@ -182,7 +215,7 @@ router.post("/:id/renew",endpoint(async (req,chain) => {
     if (result.state !== p.state || result.blockHash !== p.blockHash) throw fail("Receipt changed; manual recovery required");
   }
   await chain.reconcile(m,m.products.filter(p=>p.state==="CONFIRMED").map(p=>p.productId));
-  const patch={state:"REQUESTED",nonce:randomBytes(32).toString("hex"),authorizationExpiresAt:new Date(Date.now()+300000),
+  const patch={state:"REQUESTED",authorizedAt:null,nonce:randomBytes(32).toString("hex"),authorizationExpiresAt:new Date(Date.now()+300000),
     products:m.products.map(p=>p.state==="REVERTED"?{productId:p.productId,productHash:p.productHash,state:"PLANNED"}:p)};
   await change(m,patch,"WALLET_MIGRATION_REQUESTED",{reason:"RENEW_AUTHORIZATION"},async session=>{
     if ((await User.findById(m.user).select("password").session(session))?.password !== user.password) throw fail("Account credentials changed");
@@ -192,7 +225,10 @@ router.post("/:id/renew",endpoint(async (req,chain) => {
 }));
 router.post("/:id/finalize",endpoint(async (req,chain) => {
   const m = await load(req);
-  if (!["AUTHORIZED","EXECUTING","RECOVERY_REQUIRED"].includes(m.state) || !m.products.every(p=>p.state==="CONFIRMED")) throw fail("All product receipts must be confirmed");
+  if (!["AUTHORIZED","EXECUTING","RECOVERY_REQUIRED"].includes(m.state) || !m.products.length || !m.products.every(p=>p.state==="CONFIRMED")) throw fail("All product receipts must be confirmed");
+  const user = await account(m.user);
+  if (!user || !await passwordOK(user,req.body?.password) || !m.authorizedAt || Date.now() >= new Date(m.authorizationExpiresAt).getTime())
+    throw fail("Fresh authorization and account password required; renew if expired",403);
   try {
     for (const p of m.products) {
       const r=await chain.inspect(m,p,p.transactionHash);
@@ -204,7 +240,8 @@ router.post("/:id/finalize",endpoint(async (req,chain) => {
     throw fail("Final reconciliation failed; reservations retained");
   }
   await change(m,{state:"COMPLETED"},"WALLET_MIGRATION_COMPLETED",{},async session=>{
-    const updated=await User.updateOne({_id:m.user,walletAddress:m.source},
+    if (Date.now() >= new Date(m.authorizationExpiresAt).getTime()) throw fail("Authorization expired; renew");
+    const updated=await User.updateOne({_id:m.user,walletAddress:m.source,password:user.password},
       {$set:{walletAddress:m.destination,walletProof:{address:m.destination,verifiedAt:new Date()}},
         $unset:{walletChallenge:1,walletMigrationChallenge:1,walletMigrationProof:1}},{session});
     if(updated.modifiedCount!==1) throw fail("Wallet binding changed");

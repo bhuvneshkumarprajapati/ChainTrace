@@ -6,5 +6,6 @@ const schema = new mongoose.Schema({
   migration: { type: mongoose.Schema.Types.ObjectId, required: true, ref: "WalletMigration" },
   user: { type: mongoose.Schema.Types.ObjectId, required: true, ref: "User" },
   kind: { type: String, enum: ["LOCK", "DESTINATION", "TRANSACTION", "ACTIVE"], required: true },
-}, { timestamps: true });
+  productId: String, attemptId: String,
+}, { timestamps: true, autoCreate: false, autoIndex: false });
 module.exports = mongoose.model("WalletReservation", schema);
