@@ -1,0 +1,11 @@
+const assert=require("node:assert/strict");
+const {Wallet,HDNodeWallet}=require("ethers");
+const {assess}=require("../src/services/preproductionWalletReadiness");
+const now=Date.now(),a=Wallet.createRandom().address,b=Wallet.createRandom().address,c=Wallet.createRandom().address;
+const row=(n,address,extra={})=>({accountId:n.toString(16).padStart(24,"0"),walletAddress:address,walletProof:{address,verifiedAt:new Date(now).toISOString()},pendingOperations:0,ownership:"MATCHED",...extra});
+const publicAddress=HDNodeWallet.fromPhrase("test test test test test test test test test test test junk").address;
+const input={schema:1,scope:"SYNTHETIC",accounts:[row(1,a),row(2,a.toLowerCase()),row(3,b,{pendingOperations:1}),row(4,c,{ownership:"REVIEW"}),row(5,""),row(6,"bad"),row(7,publicAddress),row(8,Wallet.createRandom().address,{walletProof:{}}),row(9,Wallet.createRandom().address,{pendingOperations:undefined}),row(10,Wallet.createRandom().address)]};
+const result=assess(input,{now});assert.equal(result.eligible,1);assert.equal(result.duplicate,2);assert.equal(result.pendingOperations,1);assert.equal(result.ownershipReview,1);assert.equal(result.incompleteEvidence,1);assert.equal(result.unbound,1);assert.equal(result.invalid,1);assert.equal(result.publicTest,1);assert.equal(result.unverified,1);assert.equal(result.migrationAuthorized,false);assert(!JSON.stringify(result).includes(a));
+const stale=row(11,a);stale.walletProof.verifiedAt=new Date(now-100*86400000).toISOString();assert.equal(assess({...input,accounts:[stale]},{now}).staleProof,1);
+assert.throws(()=>assess({...input,accounts:[row(1,a),row(1,b)]},{now}));assert.throws(()=>assess({...input,accounts:[]},{now}));
+console.log("PASS: offline aggregate wallet cohort, duplicate and stale-proof exclusion, pending operations, ownership review and unknown evidence fail closed");

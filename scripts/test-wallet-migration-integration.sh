@@ -48,12 +48,15 @@ case "${1:-migration}" in
   signed) test_file=signedOperation.integration.test.js ;;
   hardening) test_file=securityHardening.integration.test.js ;;
   staging) test_file=stagingRehearsal.integration.test.js ;;
+  backup) test_file=backupRestore.integration.test.js ;;
   browser) test_file=metamaskStaging.integration.test.js ;;
   *) echo "Unknown fixture"; exit 2 ;;
 esac
 if [[ "${1:-}" == browser ]]; then
   [[ "$#" == 4 && "${CHAINTRACE_DISPOSABLE_BROWSER:-}" == 1 && "${CHAINTRACE_BROWSER_ISOLATION_REVIEWED:-}" == 1 ]]
   env -i PATH="$PATH" HOME="$HOME" DISPLAY="${DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-}" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_DISPOSABLE_BROWSER=1 CHAINTRACE_BROWSER_ISOLATION_REVIEWED=1 node "server/tests/$test_file" "$2" "$3" "$4"
+elif [[ "${1:-}" == backup ]]; then
+  env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_BACKUP_CONTAINER="$mongo_id" node "server/tests/$test_file"
 else
   env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 node "server/tests/$test_file"
 fi

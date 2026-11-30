@@ -1,0 +1,2 @@
+# PR #13 evidence status
+Automated checks: see exact candidate CI run. Actual MetaMask: NOT RUN until operator evidence is collected. Live independent Sepolia RPC: NOT RUN until independently reviewed endpoints and pins are supplied. Production wallet assessment: NOT RUN; no export authorized. Backup restore: synthetic disposable CI rehearsal only. Production HTTP smoke: requires real response evidence. Production activation: NOT AUTHORIZED. No production keys or data changed.

@@ -6,6 +6,7 @@ const H=n=>"0x"+n.toString(16).padStart(64,"0");
 const a=Wallet.createRandom().address.toLowerCase(),contract=Wallet.createRandom().address.toLowerCase(),code="0x6000",hash=H(777);
 const env={NODE_ENV:"test",SEPOLIA_READONLY_REHEARSAL:"true",SEPOLIA_PROVIDER_INDEPENDENCE_REVIEWED:"true",SEPOLIA_READ_RPC_A:"https://rpc-a.example.com/",SEPOLIA_READ_RPC_B:"https://rpc-b.example.org/",SEPOLIA_REHEARSAL_CONTRACT:contract,SEPOLIA_REHEARSAL_GENESIS:H(0),SEPOLIA_REHEARSAL_CODE_HASH:keccak256(code)};
 const calls=[];
+const operation={from:a,topics:[H(123),H(456)],data:"0x1234"};
 function mock(mode="ok"){return async(url,req)=>{
  const q=JSON.parse(req.body);calls.push(q.method);assert.equal(req.redirect,"error");assert.equal(req.method,"POST");
  let result;
@@ -14,7 +15,7 @@ function mock(mode="ok"){return async(url,req)=>{
  case "eth_chainId":result=mode==="wrongchain"&&b?"0x1":"0xaa36a7";break;
  case "eth_getBlockByNumber":{const n=q.params[0]==="finalized"?(b?9:10):Number(BigInt(q.params[0]));result={number:"0x"+n.toString(16),hash:H(mode==="diverge"&&b&&n===9?99:n),parentHash:H(Math.max(0,n-1))};break;}
  case "eth_getCode":result=(mode==="wrongcode"&&b||mode==="historicalcode"&&q.params[1]==="0x8")?"0x6001":code;break;
- case "eth_getTransactionReceipt":result=mode==="missing"&&b?null:{transactionHash:hash,blockHash:H(8),blockNumber:"0x8",status:"0x1"};break;
+ case "eth_getTransactionReceipt":result=mode==="missing"&&b?null:{transactionHash:hash,blockHash:H(8),blockNumber:"0x8",status:"0x1",from:a,to:contract,logs:[{address:mode==="eventaddress"&&b?a:contract,transactionHash:hash,blockHash:H(8),blockNumber:"0x8",logIndex:mode==="eventindex"&&b?"0x2":"0x1",topics:operation.topics,data:mode==="eventdata"&&b?"0xabcd":operation.data,removed:false}]};break;
  default:throw Error("Unexpected RPC "+q.method);
  }
  if(mode==="timeout"&&b)throw Error("Timeout");
@@ -25,8 +26,11 @@ async function main(){
  assert.deepEqual(plan(rows).map(x=>x.status),["CONFLICT","CONFLICT","UNBOUND"]);
  assert.throws(()=>plan([rows[0],rows[0]]));assert.throws(()=>config({...env,NODE_ENV:"production"}));assert.throws(()=>config({...env,RENDER:"true"}));assert.throws(()=>config({...env,SEPOLIA_READ_RPC_B:env.SEPOLIA_READ_RPC_A}));assert.throws(()=>config({...env,SEPOLIA_READ_RPC_A:"http://127.0.0.1:8545"}));
  assert.equal((await assess(hash,{env,transport:mock()})).status,"FINALIZED");
+ assert.equal((await assess(hash,{env,transport:mock(),operation})).eventVerified,true);
+ for(const mode of ["eventaddress","eventindex","eventdata"])await assert.rejects(assess(hash,{env,transport:mock(mode),operation}));
+ await assert.rejects(assess(hash,{env,transport:mock(),operation:{...operation,from:contract}}));
  for(const mode of ["wrongchain","wrongcode","historicalcode","diverge","missing","timeout","oversize"])await assert.rejects(assess(hash,{env,transport:mock(mode)}));
  assert(calls.every(m=>["eth_chainId","eth_getBlockByNumber","eth_getCode","eth_getTransactionReceipt"].includes(m)));
- console.log("PASS: synthetic wallet plan, read-only RPC allowlist, independent endpoint configuration, chain/code pins and provider disagreement");
+ console.log("PASS: synthetic wallet plan, read-only RPC allowlist, independent endpoint configuration, chain/code pins, provider disagreement and exact historical event provenance");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
