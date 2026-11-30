@@ -2,7 +2,7 @@ const { isAddress, verifyMessage, HDNodeWallet, ZeroAddress } = require("ethers"
 const { randomBytes } = require("node:crypto");
 
 const publicWallets = new Set(Array.from({ length: 20 }, (_, i) =>
-  HDNodeWallet.fromPhrase("test test test test test test test test test test junk", undefined,
+  HDNodeWallet.fromPhrase("test test test test test test test test test test test junk", undefined,
     "m/44'/60'/0'/0/" + i).address.toLowerCase()
 ));
 const normalize = value => typeof value === "string" ? value.trim().toLowerCase() : "";
