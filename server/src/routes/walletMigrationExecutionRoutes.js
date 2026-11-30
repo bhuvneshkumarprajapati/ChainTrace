@@ -111,7 +111,7 @@ router.post("/prepare",endpoint(async (req,chain) => {
   await chain.reconcile(m);
   await atomic(async session => {
     await Reservation.create([{ _id:LOCK, kind:"LOCK", migration:m._id, user:m.user },
-      { _id:walletKey(destination), kind:"DESTINATION", migration:m._id,user:m.user }],{session});
+      { _id:walletKey(destination), kind:"DESTINATION", migration:m._id,user:m.user }],{session,ordered:true});
     await locked(m,session);
     const current = await User.findById(m.user).select("password").session(session);
     if (current?.password !== user.password) throw fail("Account authentication changed");

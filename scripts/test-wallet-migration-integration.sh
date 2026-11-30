@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# Never accept caller-supplied database/RPC endpoints or deployment credentials.
+mongo="chaintrace-migration-ci-$$"
+tmp="$(mktemp -d)"
+hardhat_pid=""
+cleanup() {
+  if [[ -n "$hardhat_pid" ]]; then kill -- "-$hardhat_pid" 2>/dev/null || true; fi
+  docker rm -f "$mongo" >/dev/null 2>&1 || true
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+docker run -d --name "$mongo" -p 127.0.0.1:27027:27017 mongo:7.0 --replSet rs0 --bind_ip_all >/dev/null
+for i in $(seq 1 60); do
+  if docker exec "$mongo" mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' 2>/dev/null | grep -qx 1; then break; fi
+  sleep 1
+done
+docker exec "$mongo" mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+ready=0
+for i in $(seq 1 60); do
+  if docker exec "$mongo" mongosh --quiet --eval 'db.hello().isWritablePrimary' 2>/dev/null | grep -qx true; then ready=1; break; fi
+  sleep 1
+done
+[[ "$ready" = 1 ]]
+(cd blockchain && npx --no-install hardhat build)
+setsid bash -c 'cd blockchain && exec npx --no-install hardhat node --hostname 127.0.0.1 --port 18545' >"$tmp/hardhat.log" 2>&1 &
+hardhat_pid=$!
+ready=0
+for i in $(seq 1 60); do
+  if curl --silent --fail --max-time 2 -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' http://127.0.0.1:18545/ | grep -q '"0x7a69"'; then ready=1; break; fi
+  if ! kill -0 "$hardhat_pid" 2>/dev/null; then echo "Hardhat fixture exited"; exit 1; fi
+  sleep 1
+done
+[[ "$ready" = 1 ]]
+# Pass only a minimal environment; no production credentials enter the harness.
+env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 node server/tests/walletMigration.integration.test.js
