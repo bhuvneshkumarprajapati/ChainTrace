@@ -11,11 +11,13 @@ import ForgotPassword from "./pages/ForgotPassword";
 import Dashboard from "./pages/Dashboard";
 import AdminDashboard from "./pages/AdminDashboard";
 import RegisterProduct from "./pages/RegisterProduct";
+import SignedOperations from "./pages/SignedOperations";
 
 function App() {
   return (
     <BrowserRouter>
       <Routes>
+        <Route path="/dashboard/signed-operations" element={<SignedOperations />} />
         {/* ==================== */}
         {/* Public Pages */}
         {/* ==================== */}

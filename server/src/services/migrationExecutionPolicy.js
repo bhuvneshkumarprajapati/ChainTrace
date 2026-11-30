@@ -6,7 +6,7 @@ const MAX_PRODUCTS = 100;
 const MAX_BLOCKS = 100000;
 const MAX_LOGS = 20000;
 function isolatedMode(env = process.env) {
-  return env.NODE_ENV === "test" && env.WALLET_MIGRATION_EXECUTION_ENABLED === "true" &&
+  return env.NODE_ENV === "test" && env.WALLET_MIGRATION_EXECUTION_ENABLED === "true" && env.USER_SIGNED_OPERATIONS_ENABLED !== "true" &&
     !env.RENDER && !env.RENDER_SERVICE_ID && !env.VERCEL && !env.VERCEL_ENV;
 }
 function isolatedConfig(env = process.env, dbName = "") {

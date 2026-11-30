@@ -1,0 +1,90 @@
+const {JsonRpcProvider,FetchRequest,Contract,Interface,keccak256,toUtf8Bytes,zeroPadValue}=require("ethers");
+const {normalize}=require("./walletMigrationService");
+const ABI=[
+ "function registerProduct(string,string)",
+ "function transferProduct(string,address,string,string)",
+ "function getProduct(string) view returns (string,string,address,address,bool,uint256)",
+ "event ProductRegistered(string indexed productId,address indexed manufacturer,string productHash,uint256 timestamp)",
+ "event ProductTransferred(string indexed productId,address indexed from,address indexed to,uint256 timestamp)"
+];
+const iface=new Interface(ABI);
+const dataFor=i=>i.kind==="REGISTER_PRODUCT"?iface.encodeFunctionData("registerProduct",[i.productId,i.productHash]):
+ iface.encodeFunctionData("transferProduct",[i.productId,i.destination,i.details.location,i.details.description+" [ChainTrace intent "+i._id+"]"]);
+const unsigned=i=>({from:i.source,to:i.contract,chainId:"0x"+i.chainId.toString(16),nonce:"0x"+i.nonce.toString(16),value:"0x0",data:i.data});
+function matches(i,tx) {
+ try{return Boolean(tx && BigInt(tx.chainId)===BigInt(i.chainId) && normalize(tx.from)===i.source &&
+ normalize(tx.to)===i.contract && tx.nonce===i.nonce && tx.value===0n && tx.data===i.data && i.data===dataFor(i));}catch{return false;}
+}
+function receiptMatches(i,tx,r,block,tip) {
+ if(!matches(i,tx)||!r||r.status!==1||r.hash!==tx.hash||r.blockHash!==block?.hash||r.blockNumber!==block?.number||
+ r.blockNumber<=i.preparedBlock||tip-r.blockNumber+1<2)return false;
+ const topic=keccak256(toUtf8Bytes(i.productId));
+ return r.logs.some(l=>{
+  if(normalize(l.address)!==i.contract||l.topics[1]!==topic||l.topics[2]!==zeroPadValue(i.source,32))return false;
+  if(i.kind==="TRANSFER_PRODUCT")return l.topics[0]===iface.getEvent("ProductTransferred").topicHash&&l.topics[3]===zeroPadValue(i.destination,32);
+  if(l.topics[0]!==iface.getEvent("ProductRegistered").topicHash)return false;
+  try{return iface.parseLog(l).args.productHash===i.productHash;}catch{return false;}
+ });
+}
+async function openChain(c){
+ const req=new FetchRequest(c.url);req.timeout=10000;
+ const getUrl=FetchRequest.createGetUrlFunc();
+ req.getUrlFunc=async(r,s)=>{if(r.url!==c.url)throw Error("RPC URL changed");const x=await getUrl(r,s);if(x.statusCode>=300&&x.statusCode<400)throw Error("Redirect blocked");return x;};
+ const provider=new JsonRpcProvider(req,undefined,{cacheTimeout:-1});
+ try{
+  const code=await provider.getCode(c.contract);
+  const genesisHash=(await provider.getBlock(0))?.hash;
+  if((await provider.getNetwork()).chainId!==31337n||!genesisHash||code==="0x"||keccak256(code)!==c.codeHash)throw Error("Fixture chain mismatch");
+  const contract=new Contract(c.contract,ABI,provider);
+  const read=async(i,block)=>contract.getProduct(i.productId,{blockTag:block});
+  async function checkBefore(i){
+   const block=await provider.getBlock("latest");
+   if(!block||await provider.getCode(i.source,block.number)!=="0x"||(i.destination&&await provider.getCode(i.destination,block.number)!=="0x"))throw Error("EOA required");
+   const p=await read(i,block.number);
+   if(i.kind==="REGISTER_PRODUCT"?p[4]:!p[4]||p[1]!==i.productHash||normalize(p[3])!==i.source||normalize(p[2])!==i.manufacturerAddress)throw Error("Product state conflict");
+   const nonce=await provider.getTransactionCount(i.source,block.number);
+   if(nonce!==await provider.getTransactionCount(i.source,"pending")||(await provider.getBlock("latest"))?.hash!==block.hash)throw Error("Pending transaction or chain changed");
+   return {nonce,preparedBlock:block.number,preparedBlockHash:block.hash};
+  }
+  async function inspect(i,hash,{historical=false}={}){
+   if((await provider.getBlock(i.preparedBlock))?.hash!==i.preparedBlockHash)throw Error("Preparation block changed");
+   const tx=await provider.getTransaction(hash);
+   if(!matches(i,tx)||tx.hash!==hash)throw Error("Unrelated transaction");
+   const r=await provider.getTransactionReceipt(hash);
+   if(!r)return {state:"SUBMITTED"};
+   const tip=await provider.getBlock("latest");
+   if(!tip||tip.number-r.blockNumber+1<2)return {state:"SUBMITTED"};
+   const b=await provider.getBlock(r.blockNumber);
+   if(r.hash!==hash||r.blockHash!==b?.hash||r.blockNumber!==b?.number||r.blockNumber<=i.preparedBlock)throw Error("Noncanonical receipt");
+   if(r.status===0){if((await provider.getBlock("latest"))?.hash!==tip.hash)throw Error("Chain changed during verification");return {state:"RECOVERY_REQUIRED",blockHash:r.blockHash,blockNumber:r.blockNumber};}
+   if(!receiptMatches(i,tx,r,b,tip.number))throw Error("Invalid receipt");
+   const p=await read(i,historical?r.blockNumber:tip.number);
+   if(!p[4]||p[1]!==i.productHash||normalize(p[3])!==(i.destination||i.source)||
+    (i.kind==="REGISTER_PRODUCT"&&normalize(p[2])!==i.source)||
+    (i.manufacturerAddress&&normalize(p[2])!==i.manufacturerAddress))throw Error("Confirmed ownership mismatch");
+   if((await provider.getBlock("latest"))?.hash!==tip.hash)throw Error("Chain changed during verification");
+   return {state:"COMPLETED",blockHash:r.blockHash,blockNumber:r.blockNumber,gasUsed:r.gasUsed.toString()};
+  }
+  return {genesisHash,runtimeCode:code,close:()=>provider.destroy(),checkBefore,inspect,
+   async originalBlock(i){return (await provider.getBlock(i.preparedBlock))?.hash===i.preparedBlockHash;},
+   async recoverHash(i){
+    if((await provider.getBlock(i.preparedBlock))?.hash!==i.preparedBlockHash)throw Error("Preparation block changed");
+    const tip=await provider.getBlock("latest");
+    if(!tip||tip.number-i.preparedBlock>256)throw Error("Recovery scan limit; wallet history required");
+    for(let n=i.preparedBlock+1;n<=tip.number;n++){
+     const block=await provider.getBlock(n,true);
+     if(!block)throw Error("Missing block");
+     for(const tx of block.prefetchedTransactions){
+      if(normalize(tx.from)===i.source&&tx.nonce===i.nonce){
+       if(!matches(i,tx))throw Error("Nonce consumed by unrelated transaction");
+       if((await provider.getBlock(tip.number))?.hash!==tip.hash)throw Error("Recovery chain changed");
+       return tx.hash;
+      }
+     }
+    }
+    return null;
+   }
+  };
+ }catch(e){provider.destroy();throw e;}
+}
+module.exports={dataFor,unsigned,matches,receiptMatches,openChain,iface};
