@@ -8,4 +8,5 @@ const input={schema:1,scope:"SYNTHETIC",accounts:[row(1,a),row(2,a.toLowerCase()
 const result=assess(input,{now});assert.equal(result.eligible,1);assert.equal(result.duplicate,2);assert.equal(result.pendingOperations,1);assert.equal(result.ownershipReview,1);assert.equal(result.incompleteEvidence,1);assert.equal(result.unbound,1);assert.equal(result.invalid,1);assert.equal(result.publicTest,1);assert.equal(result.unverified,1);assert.equal(result.migrationAuthorized,false);assert(!JSON.stringify(result).includes(a));
 const stale=row(11,a);stale.walletProof.verifiedAt=new Date(now-100*86400000).toISOString();assert.equal(assess({...input,accounts:[stale]},{now}).staleProof,1);
 assert.throws(()=>assess({...input,accounts:[row(1,a),row(1,b)]},{now}));assert.throws(()=>assess({...input,accounts:[]},{now}));
+const ambiguous=row(12,a);ambiguous.walletProof.verifiedAt="2026";assert.equal(assess({...input,accounts:[ambiguous]},{now}).unverified,1);
 console.log("PASS: offline aggregate wallet cohort, duplicate and stale-proof exclusion, pending operations, ownership review and unknown evidence fail closed");

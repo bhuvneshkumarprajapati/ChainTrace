@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { spawn,execFileSync } = require("node:child_process");
 const { once } = require("node:events");
-const { randomBytes } = require("node:crypto");
+const { randomBytes,createHash } = require("node:crypto");
 const path = require("node:path");
 const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
@@ -72,6 +72,19 @@ const fs=require("node:fs/promises"),os=require("node:os"),http=require("node:ht
 const {pathToFileURL}=require("node:url"),{createInterface}=require("node:readline/promises");
 let context,web,profile,rl,buildDir;
 async function bounded(p,ms=120000){let timer;try{return await Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Browser fixture prompt timed out")),ms);})]);}finally{clearTimeout(timer);}}
+async function extensionDigest(root){
+ const digest=createHash("sha256");let total=0,count=0;
+ async function walk(dir,prefix=""){
+  for(const name of (await fs.readdir(dir)).sort()){
+   const rel=prefix+name,p=path.join(dir,name),stat=await fs.lstat(p);
+   if(stat.isSymbolicLink())throw Error("Extension symlinks forbidden");
+   if(stat.isDirectory()){await walk(p,rel+"/");continue;}
+   if(!stat.isFile()||++count>20000||(total+=stat.size)>512*1024*1024)throw Error("Extension tree limit");
+   digest.update(JSON.stringify([rel,stat.size])+"\n");digest.update(await fs.readFile(p));
+  }
+ }
+ await walk(root);return digest.digest("hex");
+}
 async function browser(genesis){
  const [extension,version,entry]=process.argv.slice(2);
  assert.equal(process.env.CHAINTRACE_DISPOSABLE_BROWSER,"1");
@@ -79,7 +92,7 @@ async function browser(genesis){
  assert(!process.env.RENDER&&!process.env.VERCEL&&!process.env.RENDER_SERVICE_ID&&!process.env.VERCEL_ENV);
  if(!extension||!version||!entry)throw Error("Reviewed extension path, version and Playwright entry required");
  const dir=await fs.realpath(extension),manifest=JSON.parse(await fs.readFile(path.join(dir,"manifest.json"),"utf8"));
- assert.equal(manifest.version,version);assert(/MetaMask/i.test(manifest.name)||manifest.name==="__MSG_appName__");
+ assert.equal(manifest.version,version);const expectedDigest=process.env.CHAINTRACE_EXTENSION_TREE_SHA256;assert(/^[a-f0-9]{64}$/.test(expectedDigest||""));assert.equal(await extensionDigest(dir),expectedDigest);assert(/MetaMask/i.test(manifest.name)||manifest.name==="__MSG_appName__");
  const {chromium}=await import(pathToFileURL(await fs.realpath(entry)).href);
  profile=await fs.mkdtemp(path.join(os.tmpdir(),"chaintrace-staging-browser-"));
  const root=path.resolve(__dirname,"../..");
@@ -90,7 +103,8 @@ async function browser(genesis){
  const index=await fs.readFile(path.join(buildDir,"index.html")),module=await fs.readFile(path.resolve(__dirname,"../../src/services/signedWallet.js"));
  const mime={".js":"text/javascript",".css":"text/css",".svg":"image/svg+xml",".png":"image/png",".webp":"image/webp",".woff2":"font/woff2",".woff":"font/woff",".jpg":"image/jpeg"};
  web=http.createServer(async(req,res)=>{
-  res.setHeader("Cache-Control","no-store");
+  res.setHeader("Cache-Control","no-store");res.setHeader("X-Content-Type-Options","nosniff");
+  res.setHeader("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' "+BASE+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
   if(req.url==="/signedWallet.js"){res.setHeader("Content-Type","text/javascript");return res.end(module);}
   if(req.method!=="GET"){res.statusCode=405;return res.end();}
   if(req.url==="/"){res.setHeader("Content-Type","text/html");return res.end("<!doctype html><title>ChainTrace disposable staging</title><h1>Fixture only — no existing wallet or seed</h1>");}
@@ -103,7 +117,7 @@ async function browser(genesis){
  await new Promise((resolve,reject)=>{web.once("error",reject);web.listen(0,"127.0.0.1",resolve);});
  const origin="http://127.0.0.1:"+web.address().port;
  context=await chromium.launchPersistentContext(profile,{channel:"chromium",headless:false,args:["--disable-extensions-except="+dir,"--load-extension="+dir,"--proxy-server=http://127.0.0.1:9","--proxy-bypass-list=localhost;127.0.0.1;[::1]"]});
- const page=await context.newPage();await page.goto(origin);await page.waitForFunction(()=>window.ethereum?.isMetaMask===true,{},{timeout:30000});
+ const page=await context.newPage();await page.route("**/*",route=>{const u=new URL(route.request().url());return [origin,BASE].includes(u.origin)?route.continue():route.abort();});await page.goto(origin);await page.waitForFunction(()=>window.ethereum?.isMetaMask===true,{},{timeout:30000});
  assert.deepEqual(await page.evaluate(()=>window.ethereum.request({method:"eth_accounts"})),[]);
  rl=createInterface({input:process.stdin,output:process.stdout});
  await rl.question("Create a NEW wallet in this disposable profile (never import an existing seed); add http://127.0.0.1:18545 chain 31337. Press Enter when ready: ",{signal:AbortSignal.timeout(600000)});
@@ -184,7 +198,7 @@ async function main(){
  // Run the real compiled React login and signed-operations page, not a mocked UI.
  const page=wallet.page;await page.goto(wallet.origin+"/login");
  await page.locator("#email").fill(u.email);await page.locator("#password").fill(password);
- await page.getByRole("button",{name:"Sign in",exact:true}).click();
+ await page.getByRole("button",{name:"Sign in",exact:true}).click({timeout:20000});
  await page.waitForURL(wallet.origin+"/dashboard",{timeout:20000});
  await page.goto(wallet.origin+"/dashboard/signed-operations");
  await page.getByText("Isolated test operations only.",{exact:true}).waitFor({timeout:20000});
@@ -197,11 +211,11 @@ async function main(){
  await page.getByRole("button",{name:"Prepare transaction"}).click();
  await page.getByRole("button",{name:"Approve in MetaMask"}).waitFor({timeout:20000});
  console.log("Approve the real React dashboard registration in MetaMask.");
- await page.getByRole("button",{name:"Approve in MetaMask"}).click();
+ await page.getByRole("button",{name:"Approve in MetaMask"}).click({timeout:20000});
  await bounded((async()=>{for(let i=0;i<240;i++){const intent=await Intent.findOne({productId:"BROWSER-UI-B"}).lean();if(intent&&["SUBMITTED","COMPLETED"].includes(intent.state))return;await sleep(500);}throw Error("UI transaction not submitted");})(),125000);
  await provider.send("evm_mine",[]);
  const uiIntent=await Intent.findOne({productId:"BROWSER-UI-B"}).lean();
- if(uiIntent.state!=="COMPLETED"){await page.getByRole("button",{name:"Verify transaction / reconcile"}).click();}
+ if(uiIntent.state!=="COMPLETED"){await page.getByRole("button",{name:"Verify transaction / reconcile"}).click({timeout:20000});}
  await bounded((async()=>{for(let i=0;i<40;i++){if(await Product.exists({productId:"BROWSER-UI-B"}))return;await sleep(250);}throw Error("UI operation not finalized");})(),15000);
  assert.equal((await contract.getProduct("BROWSER-UI-B")).currentOwner.toLowerCase(),u.walletAddress);
  assert.equal(await Product.countDocuments(),2);assert.equal(await Event.countDocuments(),3);assert.equal(await Transaction.countDocuments(),3);

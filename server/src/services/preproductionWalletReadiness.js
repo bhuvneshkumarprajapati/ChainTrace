@@ -12,7 +12,9 @@ function assess(input,{now=Date.now(),maxProofAgeMs=90*86400000}={}){
  }
  const result={total:rows.length,eligible:0,unbound:0,invalid:0,publicTest:0,duplicate:0,unverified:0,staleProof:0,pendingOperations:0,ownershipReview:0,incompleteEvidence:0};
  for(const r of rows){
-  const a=normalize(r.walletAddress),date=Date.parse(r.walletProof?.verifiedAt??"");
+  const a=normalize(r.walletAddress),rawDate=r.walletProof?.verifiedAt;
+  const date=typeof rawDate==="string"&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(rawDate)?Date.parse(rawDate):NaN;
+  const validDate=Number.isFinite(date)&&new Date(date).toISOString()===rawDate;
   let eligible=true;
   const flag=k=>{result[k]++;eligible=false;};
   if(r.walletAddress!=null&&typeof r.walletAddress!=="string")flag("invalid");
@@ -21,7 +23,7 @@ function assess(input,{now=Date.now(),maxProofAgeMs=90*86400000}={}){
   else{
    if(!validDestination(a))flag("publicTest");
    if(counts.get(a)>1)flag("duplicate");
-   if(normalize(r.walletProof?.address)!==a||!Number.isFinite(date)||date>now)flag("unverified");
+   if(normalize(r.walletProof?.address)!==a||!validDate||date>now)flag("unverified");
    else if(now-date>maxProofAgeMs)flag("staleProof");
   }
   // Unknown evidence never treated as no pending operation or matched ownership.
