@@ -34,4 +34,9 @@ for i in $(seq 1 60); do
 done
 [[ "$ready" = 1 ]]
 # Pass only a minimal environment; no production credentials enter the harness.
-env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 node server/tests/walletMigration.integration.test.js
+case "${1:-migration}" in
+  migration) test_file=walletMigration.integration.test.js ;;
+  signed) test_file=signedOperation.integration.test.js ;;
+  *) echo "Unknown fixture"; exit 2 ;;
+esac
+env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 node "server/tests/$test_file"

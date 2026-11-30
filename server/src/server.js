@@ -93,6 +93,16 @@ app.use(morgan("dev"));
 // Isolated execution mode uses pre-seeded fixtures: disable ordinary writes
 // for the entire lifetime of the isolated test process, not just during a job.
 const { isolatedMode } = require("./services/migrationExecutionPolicy");
+const signedPolicy = require("./services/signedOperationPolicy");
+const signedMode = signedPolicy.enabled();
+if (process.env.USER_SIGNED_OPERATIONS_ENABLED === "true" && process.env.WALLET_MIGRATION_EXECUTION_ENABLED === "true") throw Error("Isolated modes are mutually exclusive");
+app.use((req,res,next)=>{
+  if (!signedMode || req.method==="OPTIONS" || (req.method==="POST" && req.path==="/api/auth/login") ||
+    (["GET","HEAD"].includes(req.method) && ["/","/api/health","/api/users/me"].includes(req.path)) ||
+    req.path.startsWith("/api/signed-operations/")) return next();
+  return res.status(423).json({success:false,message:"Legacy operations disabled in isolated signed mode"});
+});
+app.use("/api/signed-operations",require("./routes/signedOperationRoutes"));
 app.use((req, res, next) => {
   if (!isolatedMode() || req.method === "OPTIONS" ||
     (req.method === "POST" && req.path === "/api/auth/login") ||
@@ -160,7 +170,7 @@ app.use((err, req, res, next) => {
 // Start Server
 // ====================
 connectDB().then(() => {
-  app.listen(PORT, isolatedMode() ? "127.0.0.1" : "0.0.0.0", () => {
+  app.listen(PORT, (isolatedMode() || signedMode) ? "127.0.0.1" : "0.0.0.0", () => {
     console.log("ChainTrace server running on port " + PORT);
   });
 }).catch((error) => {
