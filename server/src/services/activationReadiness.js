@@ -5,7 +5,7 @@ const REQUIRED=Object.freeze({ci:"AUTOMATED_CI",browser:"ACTUAL_METAMASK",sepoli
 const sha256=b=>createHash("sha256").update(b).digest("hex");
 const exact=(obj,keys)=>obj&&typeof obj==="object"&&!Array.isArray(obj)&&Object.keys(obj).length===keys.length&&keys.every(k=>Object.hasOwn(obj,k));
 const CHECKS=Object.freeze({
- ci:["ten_checks","exact_commit"],
+ ci:["eleven_checks","exact_commit","dependency_release_gate"],
  browser:["reviewed_extension","network_isolation","connection_proof","registration","transfer","rejection","wrong_account","wrong_network","account_network_change","reload_restart","replacement","duplicate_submission","expired_authorization","dashboard","hosted_denial"],
  sepolia:["provider_independence","chain_identity","historical_code","finality","event_provenance"],
  wallet:["export_authorization","complete_inventory","proof_freshness","conflict_resolution","pending_operations","ownership_history"],

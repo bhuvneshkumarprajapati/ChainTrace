@@ -34,7 +34,7 @@ jobs:
         working-directory: server
 
       - name: Assess backend npm dependencies and proposed Docker lock alignment
-        run: node scripts/release-dependency-audit.cjs server
+        run: node scripts/release-dependency-audit.cjs server --gate
       - name: Run backend tests
         run: npm test
         working-directory: server
@@ -61,10 +61,8 @@ jobs:
         run: npm ci
 
       - name: Assess frontend npm dependencies
-        run: node scripts/release-dependency-audit.cjs .
+        run: node scripts/release-dependency-audit.cjs . --gate
 
-      - name: Generate compatible frontend dependency remediation candidate
-        run: node scripts/release-dependency-candidate.cjs .
       - name: Build frontend
         run: npm run build
 
@@ -91,10 +89,8 @@ jobs:
         working-directory: blockchain
 
       - name: Assess blockchain tooling dependencies
-        run: node scripts/release-dependency-audit.cjs blockchain
+        run: node scripts/release-dependency-audit.cjs blockchain --gate
 
-      - name: Generate compatible blockchain tooling remediation candidate
-        run: node scripts/release-dependency-candidate.cjs blockchain
       - name: Run Hardhat tests
         run: npm test
         working-directory: blockchain
