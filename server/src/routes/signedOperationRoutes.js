@@ -15,6 +15,8 @@ const bindings=require("../services/walletBindingService");
 const {normalize}=require("../services/walletMigrationService");
 const {generateProductHash}=require("../services/productHashService");
 const {openChain,dataFor,unsigned}=require("../services/signedTransactionService");
+const pilot=require("../services/pilotStateService");
+const {openPilotChain}=require("../services/pilotTransactionService");
 const router=express.Router();
 const fail=(message,status=409)=>Object.assign(Error(message),{status});
 const productKey=id=>"product:"+id;
@@ -77,8 +79,8 @@ const view=i=>({id:String(i._id),kind:i.kind,productId:i.productId,productHash:i
 function run(fn){
  return async(req,res)=>{
   let chain;
-  try{chain=await openChain(req.fixture);return res.json({success:true,...await fn(req,chain)});}
-  catch(e){return res.status(e.status||(e.code===11000?409:503)).json({success:false,message:e.status?e.message:e.code===11000?"Operation or transaction already reserved":"Operation blocked; retain reservations and reconcile"});}
+  try{chain=req.fixture.pilot?await openPilotChain(req.fixture):await openChain(req.fixture);return res.json({success:true,...await fn(req,chain)});}
+  catch(e){if(req.fixture.pilot&&e.pilotHalt){try{await pilot.halt(req.fixture,e.pilotHalt);}catch{}}return res.status(e.status||(e.code===11000?409:503)).json({success:false,message:e.status?e.message:e.code===11000?"Operation or transaction already reserved":"Operation blocked; retain reservations and reconcile"});}
   finally{chain?.close();}
  };
 }
@@ -86,6 +88,7 @@ async function load(req,chain){
  if(!mongoose.isValidObjectId(req.params.id))throw fail("Intent not found",404);
  const i=await Intent.findOne({_id:req.params.id,actor:req.user._id}).lean();
  if(!i)throw fail("Intent not found",404);
+ if(req.fixture.pilot)await pilot.assertScope(req.fixture,i);
  if(i.chainId!==req.fixture.chainId||i.contract!==req.fixture.contract||i.codeHash!==req.fixture.codeHash||i.genesisHash!==chain.genesisHash)throw fail("Fixture chain changed");
  return i;
 }
@@ -97,20 +100,24 @@ function field(value,max,required=false){
 async function passwordCheck(user,password){
  if(typeof password!=="string"||!password||password.length>1024||!await bcrypt.compare(password,user.password))throw fail("Reauthentication failed",403);
 }
-router.get("/capability",run(async(req,chain)=>({enabled:true,chainId:req.fixture.chainId,contract:req.fixture.contract,genesisHash:chain.genesisHash,runtimeCode:chain.runtimeCode})));
+router.get("/capability",run(async(req,chain)=>({enabled:true,chainId:req.fixture.chainId,contract:req.fixture.contract,genesisHash:chain.genesisHash,runtimeCode:chain.runtimeCode,...(req.fixture.pilot?await pilot.status(req.fixture,req.user):{})})));
+router.post("/pilot/halt",async(req,res)=>{
+ try{if(!req.fixture.pilot)throw fail("Pilot disabled",403);await pilot.operator(req.fixture,req.user);const u=await User.findById(req.user._id).lean();await passwordCheck(u,req.body?.password);await pilot.halt(req.fixture,"OPERATOR_HALT");return res.json({success:true,halted:true,productionExecutionAuthorized:false});}catch(e){return res.status(e.status||503).json({success:false,message:"Pilot halt request denied"});}
+});
 async function checkHistory(i,chain,session){
  const prior=await Intent.find({productId:i.productId,state:"COMPLETED"}).sort({blockNumber:1}).limit(101).session(session||null).lean();
  if(prior.length>100)throw fail("History limit; manual reconciliation required");
  for(const p of prior){
   if(p.genesisHash!==i.genesisHash||p.contract!==i.contract||p.codeHash!==i.codeHash)throw fail("Historical chain mismatch");
   try{const e=await chain.inspect(p,p.transactionHash,{historical:true});if(e.state!=="COMPLETED"||e.blockHash!==p.blockHash)throw Error("Receipt changed");}
-  catch{throw fail("Historical receipt invalid; manual reconciliation required");}
+  catch(e){if(e.pilotHalt)throw e;throw fail("Historical receipt invalid; manual reconciliation required");}
  }
 }
-router.get("/active",run(async(req)=>({intents:(await Intent.find({actor:req.user._id,state:{$ne:"COMPLETED"}}).sort({createdAt:-1}).limit(20).lean()).map(view)})));
+router.get("/active",run(async(req)=>{if(req.fixture.pilot)await pilot.status(req.fixture,req.user);return {intents:(await Intent.find({actor:req.user._id,state:{$ne:"COMPLETED"}}).sort({createdAt:-1}).limit(20).lean()).map(view)};}));
 router.get("/:id",run(async(req,chain)=>({intent:view(await load(req,chain))})));
 router.post("/prepare",run(async(req,chain)=>{
  const body=req.body||{},kind=body.kind;
+ if(req.fixture.pilot&&kind!=="REGISTER_PRODUCT")throw fail("Pilot registration only",403);
  if(!["REGISTER_PRODUCT","TRANSFER_PRODUCT"].includes(kind))throw fail("Invalid operation kind",400);
  const productId=field(body.productId,100,true).toUpperCase();
  if(!/^[A-Z0-9][A-Z0-9_-]*$/.test(productId))throw fail("Invalid product ID",400);
@@ -137,9 +144,11 @@ router.post("/prepare",run(async(req,chain)=>{
   i.manufacturerAddress=original.source;
   i.details={location:field(body.location,300)||p.location||"",description:field(body.description,1000)||"ChainTrace ownership transfer"};
  }
+ if(req.fixture.pilot){await pilot.assertScope(req.fixture,i);const status=await pilot.status(req.fixture,actor);if(status.halted||!status.canSign)throw fail("Pilot halted or expired",423);try{await pilot.verifyHistory(req.fixture,chain);}catch{await pilot.halt(req.fixture,"HISTORY_MISMATCH");throw fail("Pilot history requires review");}}
  await accounts(i);
  await checkHistory(i,chain);
  await atomic(async session=>{
+  if(req.fixture.pilot)await pilot.touch(req.fixture,i,session,"prepare");
   await Reservation.create([{_id:productKey(productId),intent:i._id,actor:i.actor,kind:"PRODUCT"},
    {_id:signerKey(i),intent:i._id,actor:i.actor,kind:"SIGNER"}],{session,ordered:true});
   const current=await accounts(i,session);
@@ -149,7 +158,7 @@ router.post("/prepare",run(async(req,chain)=>{
   if(i.recipient)await bindings.assertBound(i.recipient,i.destination,session);
   if(current.actor.password!==actor.password)throw fail("Credentials changed");
   await checkHistory(i,chain,session);
-  Object.assign(i,await chain.checkBefore(i));i.data=dataFor(i);i.signingExpiresAt=new Date(Date.now()+300000);
+  Object.assign(i,await chain.checkBefore(i));i.data=dataFor(i);if(!req.fixture.pilot)i.signingExpiresAt=new Date(Date.now()+300000);
   await Intent.create([i],{session});
   await audit(i,"SIGNED_OPERATION_PREPARED",{nonce:i.nonce},session);
  });
@@ -163,26 +172,32 @@ router.post("/:id/resume",run(async(req,chain)=>{
  const current=await chain.checkBefore(i);
  if(!await chain.originalBlock(i)||current.nonce!==i.nonce||current.preparedBlock<i.preparedBlock)throw fail("Original nonce unavailable; recover transaction hash");
  await checkHistory(i,chain);
- const signingExpiresAt=new Date(Date.now()+300000);
- await atomic(async session=>{await locks(i,session);const current=await accounts(i,session);if(current.actor.password!==actor.password)throw fail("Credentials changed");await cas(i,{signingExpiresAt},session);});
+ let signingExpiresAt=new Date(Date.now()+300000);
+ await atomic(async session=>{if(req.fixture.pilot){await pilot.touch(req.fixture,i,session,"resume");signingExpiresAt=i.signingExpiresAt;}await locks(i,session);const current=await accounts(i,session);if(current.actor.password!==actor.password)throw fail("Credentials changed");await cas(i,{signingExpiresAt},session);});
  return {intent:view({...i,signingExpiresAt}),transaction:unsigned(i)};
+}));
+router.post("/:id/sign-check",run(async(req,chain)=>{
+ if(!req.fixture.pilot)throw fail("Pilot disabled",403);const i=await load(req,chain);if(i.state!=="PREPARED"||!(new Date(i.signingExpiresAt).getTime()>Date.now()))throw fail("Signing expired",423);await locks(i);await accounts(i);const b=await chain.checkBefore(i);if(b.nonce!==i.nonce||!await chain.originalBlock(i))throw fail("Original transaction unavailable");
+ await atomic(async session=>{const expiry=i.signingExpiresAt;await pilot.touch(req.fixture,i,session,"sign");i.signingExpiresAt=expiry;await locks(i,session);await accounts(i,session);await cas(i,{signingExpiresAt:expiry},session);});return {intent:view(i),transaction:unsigned(i)};
 }));
 async function reconcile(req,chain,recover=false){
  const i=await load(req,chain);
+ if(req.fixture.pilot)await pilot.assertScope(req.fixture,i);
  let hash=normalize(req.body?.transactionHash);
- if(recover){if(i.state==="COMPLETED"||i.state==="RECOVERY_REQUIRED")throw fail("Resolved intent; manual review if necessary");try{hash=await chain.recoverHash(i);}catch{throw fail("Automatic recovery unavailable; retain reservations");}if(!hash)throw fail("No mined matching transaction; check wallet history");}
+ if(recover){if(i.state==="COMPLETED"||i.state==="RECOVERY_REQUIRED")throw fail("Resolved intent; manual review if necessary");try{hash=await chain.recoverHash(i);}catch(e){if(e.pilotHalt)throw e;throw fail("Automatic recovery unavailable; retain reservations");}if(!hash)throw fail("No mined matching transaction; check wallet history");}
  if(!/^0x[0-9a-f]{64}$/.test(hash))throw fail("Invalid transaction hash",400);
  if(i.state==="COMPLETED"){
   if(hash!==i.transactionHash)throw fail("Intent already completed");
-  let evidence;try{evidence=await chain.inspect(i,hash,{historical:true});}catch{throw fail("Completed receipt unavailable; manual recovery required");}
+  let evidence;try{evidence=await chain.inspect(i,hash,{historical:true});}catch(e){if(e.pilotHalt)throw e;throw fail("Completed receipt unavailable; manual recovery required");}
   if(evidence.state!=="COMPLETED"||evidence.blockHash!==i.blockHash)throw fail("Completed receipt changed; manual recovery required");
   return {intent:view(i)};
  }
  if(i.state==="RECOVERY_REQUIRED")throw fail("Resolved failed attempt; manual recovery required");
  let evidence;
- try{evidence=await chain.inspect(i,hash);}catch{throw fail("Transaction not verified; reservations retained");}
+ try{evidence=await chain.inspect(i,hash);}catch(e){if(e.pilotHalt)throw e;throw fail("Transaction not verified; reservations retained");}
  if(i.state===evidence.state&&hash===i.transactionHash)return {intent:view(i)};
  await atomic(async session=>{
+  if(req.fixture.pilot)await pilot.touch(req.fixture,i,session,evidence.state==="COMPLETED"?"complete":"reconcile");
   await locks(i,session);await accounts(i,session);
   await checkHistory(i,chain,session);
   // Recheck evidence within the database transaction, including on transaction retry.
@@ -214,6 +229,7 @@ async function reconcile(req,chain,recover=false){
   await audit(i,register?"PRODUCT_REGISTERED":"PRODUCT_TRANSFERRED",{hash,blockNumber:evidence.blockNumber,blockHash:evidence.blockHash},session);
   await Reservation.deleteMany({intent:i._id,kind:{$in:["PRODUCT","SIGNER"]}},{session});
  });
+ if(req.fixture.pilot&&evidence.state==="RECOVERY_REQUIRED")await pilot.halt(req.fixture,"REVERTED_OR_LATE_TRANSACTION");
  return {intent:view({...i,...evidence,transactionHash:hash})};
 }
 router.post("/:id/submit",run((req,chain)=>reconcile(req,chain)));

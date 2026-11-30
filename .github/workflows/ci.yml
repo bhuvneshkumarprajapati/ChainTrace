@@ -198,10 +198,33 @@ jobs:
       - run: bash scripts/run-preproduction-validation.sh
         env:
           CHAINTRACE_EXPECTED_CHECKOUT: ${{ github.event.pull_request.head.sha || github.sha }}
+  pilot-integration:
+    name: Isolated Controlled Pilot Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            blockchain/package-lock.json
+      - run: npm ci
+        working-directory: server
+      - run: npm ci
+        working-directory: blockchain
+      - run: bash scripts/test-wallet-migration-integration.sh pilot
+        env:
+          CHAINTRACE_EXPECTED_CHECKOUT: ${{ github.event.pull_request.head.sha || github.sha }}
   docker-build:
     name: Docker Image Validation
     runs-on: ubuntu-latest
-    needs: [backend-tests, frontend-build, blockchain-tests, migration-integration, signed-operations-integration, security-hardening-integration, staging-rehearsal, preproduction-validation]
+    needs: [backend-tests, frontend-build, blockchain-tests, migration-integration, signed-operations-integration, security-hardening-integration, staging-rehearsal, preproduction-validation, pilot-integration]
 
     steps:
       - name: Checkout repository

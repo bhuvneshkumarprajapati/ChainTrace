@@ -12,7 +12,9 @@ function localConfig(env=process.env) {
     WALLET_MIGRATION_TEST_CODE_HASH:env.SIGNED_TEST_CODE_HASH};
   const local=migration.localDatabaseConfig(mapped);
   if(!/^chaintrace_migration_test_signed[a-z0-9]*$/.test(local.dbName)) throw Error("Dedicated signed-operation fixture database required");
-  return {...local,...migration.isolatedConfig(mapped,local.dbName)};
+  const base={...local,...migration.isolatedConfig(mapped,local.dbName)};
+  if(env.CHAINTRACE_PILOT_FIXTURE==="true"||local.dbName.startsWith("chaintrace_migration_test_signedpilot"))return require("./pilotExecutionPolicy").config(base,env);
+  return base;
 }
 const nextRoles={MANUFACTURER:"SUPPLIER",SUPPLIER:"DISTRIBUTOR",DISTRIBUTOR:"RETAILER",RETAILER:"CUSTOMER"};
 function allowed(kind,actor,recipient) {

@@ -9,7 +9,7 @@ export default function SignedOperations(){
  const [form,setForm]=useState({kind:"REGISTER_PRODUCT",productId:"",name:"",category:"",description:"",location:"",ipfsHash:"",toUser:"",password:""});
  const refresh=async()=>{const {data}=await api.get(base+"/active");if(data.intents[0]){setIntent(data.intents[0]);setHash(data.intents[0].transactionHash||"");}};
  useEffect(()=>{if(!localOrigin(window.location.origin)){setMessage("User-signed operations are disabled on hosted sites.");return;}let active=true;api.get(base+"/capability").then(async({data})=>{
-  if(active){setCap(data);setMessage("Isolated test operations only.");await refresh();}
+  if(active){setCap(data);setMessage(data.pilot?"Controlled pilot rehearsal only. Production activation disabled.":"Isolated test operations only.");await refresh();}
  }).catch(()=>{if(active)setMessage("User-signed operations are disabled or sign-in is required.");});return()=>{active=false;};},[]);
  const action=async fn=>{if(inFlight.current)return;inFlight.current=true;setBusy(true);try{await fn();}catch(e){setMessage(e.response?.data?.message||e.message);}finally{inFlight.current=false;setBusy(false);setForm(f=>({...f,password:""}));}};
  const field=(key,label,type="text")=><label className="block mb-3">{label}<input className="block w-full bg-zinc-900 border border-zinc-600 rounded p-2" type={type} value={form[key]} onChange={e=>setForm(f=>({...f,[key]:e.target.value}))}/></label>;
@@ -18,11 +18,12 @@ export default function SignedOperations(){
  <h1 className="text-2xl font-semibold my-4">User-signed product operations</h1>
  <p role="status" className="mb-5">{message}</p>
  {cap?.enabled&&<><p className="mb-4 text-amber-300">Local Hardhat only. Never enter a private key or seed phrase. Confirm transaction details in your wallet.</p>
- {!intent||intent.state==="COMPLETED"?<form onSubmit={e=>{e.preventDefault();action(async()=>{
+ {cap.pilot&&<p className="text-amber-300">Approved products: {cap.products.join(", ")}. {cap.halted?"Halted: recovery only.":`Authorization expires ${cap.expiresAt}`}</p>}
+ {(!intent||intent.state==="COMPLETED")&&cap.pilot&&!cap.canPrepare?<p>New preparation unavailable. Reload to check status.</p>:!intent||intent.state==="COMPLETED"?<form onSubmit={e=>{e.preventDefault();action(async()=>{
  const {data}=await api.post(base+"/prepare",form);setIntent(data.intent);setTx(data.transaction);setHash("");setMessage("Review the prepared transaction before signing.");
  });}}>
- <label className="block mb-3">Operation<select className="block bg-zinc-900 p-2" value={form.kind} onChange={e=>setForm(f=>({...f,kind:e.target.value}))}><option value="REGISTER_PRODUCT">Register product</option><option value="TRANSFER_PRODUCT">Transfer ownership</option></select></label>
- {field("productId","Product ID")}{form.kind==="REGISTER_PRODUCT"?<>{field("name","Name")}{field("category","Category")}{field("ipfsHash","IPFS hash")}</>:field("toUser","Recipient account ID")}
+ <label className="block mb-3">Operation<select className="block bg-zinc-900 p-2" value={form.kind} onChange={e=>setForm(f=>({...f,kind:e.target.value}))}><option value="REGISTER_PRODUCT">Register product</option>{!cap.pilot&&<option value="TRANSFER_PRODUCT">Transfer ownership</option>}</select></label>
+ {cap.pilot?<label className="block mb-3">Approved product<select className="block bg-zinc-900 p-2" value={form.productId} onChange={e=>setForm(f=>({...f,productId:e.target.value}))}><option value="">Select approved product</option>{cap.products.map(p=><option key={p} value={p}>{p}</option>)}</select></label>:field("productId","Product ID")}{form.kind==="REGISTER_PRODUCT"?<>{field("name","Name")}{field("category","Category")}{field("ipfsHash","IPFS hash")}</>:field("toUser","Recipient account ID")}
  {field("location","Location")}{field("description","Description")}{field("password","Account password","password")}
  <button disabled={busy} className="bg-emerald-700 rounded p-3">Prepare transaction</button>
  </form>:<section className="space-y-3">
@@ -31,7 +32,8 @@ export default function SignedOperations(){
  {intent.state==="PREPARED"&&!tx&&<>{field("password","Account password","password")}<button disabled={busy} onClick={()=>action(async()=>{const {data}=await api.post(base+"/"+intent.id+"/resume",{password:form.password});setIntent(data.intent);setTx(data.transaction);setMessage("Original transaction restored.");})}>Restore prepared transaction</button></>}
  {tx&&<button className="block bg-emerald-700 rounded p-3" disabled={busy||!!hash} onClick={()=>action(async()=>{
  const {data:current}=await api.get(base+"/capability");
- const result=await sendPreparedTransaction(tx,current,intent);setHash(result);setTx(null);setMessage("Transaction broadcast; verifying receipt.");
+ let reviewed={transaction:tx,intent};if(current.pilot){if(!current.canSign)throw Error("Pilot halted or expired.");const {data}=await api.post(base+"/"+intent.id+"/sign-check",{});if(JSON.stringify(data.transaction)!==JSON.stringify(tx))throw Error("Prepared transaction changed.");reviewed=data;}
+ const result=await sendPreparedTransaction(reviewed.transaction,current,reviewed.intent,undefined,undefined,current.pilot?async()=>{const {data}=await api.post(base+"/"+intent.id+"/sign-check",{});if(JSON.stringify(data.transaction)!==JSON.stringify(tx))throw Error("Prepared transaction changed.");}:undefined);setHash(result);setTx(null);setMessage("Transaction broadcast; verifying receipt.");
  const {data}=await api.post(base+"/"+intent.id+"/submit",{transactionHash:result});setIntent(data.intent);setMessage("Transaction state: "+data.intent.state);
  })}>Approve in MetaMask</button>}
  <label className="block">Transaction hash<input className="block w-full bg-zinc-900 p-2 border rounded" value={hash} onChange={e=>setHash(e.target.value)}/></label>

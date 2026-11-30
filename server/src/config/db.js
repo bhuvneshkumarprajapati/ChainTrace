@@ -13,7 +13,7 @@ const connectDB = async () => {
       for (const Model of signed.enabled() ? [require("../models/BlockchainIntent"),require("../models/OperationReservation"),require("../models/AuditLog"),require("../models/Product"),require("../models/SupplyChainEvent"),require("../models/Transaction")] : [require("../models/WalletMigration"),require("../models/WalletReservation"),require("../models/AuditLog")]) {
         try { await Model.createCollection(); } catch (error) { if (error.code !== 48) throw error; }
       }
-      if (signed.enabled()) { await require("../services/walletBindingService").init(); await require("../models/User").init(); await require("../models/Product").init(); await require("../models/Transaction").init(); }
+      if (signed.enabled()) { if(local.pilot){await require("../services/pilotStateService").load(local); } await require("../services/walletBindingService").init(); await require("../models/User").init(); await require("../models/Product").init(); await require("../models/Transaction").init(); }
     }
 
     console.log("MongoDB connected successfully");
