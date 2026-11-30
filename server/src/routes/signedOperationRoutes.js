@@ -139,7 +139,7 @@ router.post("/:id/resume",run(async(req,chain)=>{
  const {actor}=await accounts(i);await passwordCheck(actor,req.body?.password);
  await locks(i);
  const current=await chain.checkBefore(i);
- if(current.nonce!==i.nonce||current.preparedBlock<i.preparedBlock)throw fail("Original nonce unavailable; recover transaction hash");
+ if(!await chain.originalBlock(i)||current.nonce!==i.nonce||current.preparedBlock<i.preparedBlock)throw fail("Original nonce unavailable; recover transaction hash");
  const latest=await Intent.exists({_id:i._id,state:i.state,revision:i.revision});
  if(!latest)throw fail("Intent changed");
  return {intent:view(i),transaction:unsigned(i)};

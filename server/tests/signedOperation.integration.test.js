@@ -123,7 +123,8 @@ async function main(){
  const row=await Product.findOne({productId:"SIGNED-A"}),chain=await contract.getProduct("SIGNED-A");
  assert.equal(String(row.currentOwner),String(winner.user._id));assert.equal(lower(chain.manufacturer),lower(winner.wallet.address));assert.equal(row.productHash,chain.productHash);
  const transfer={kind:"TRANSFER_PRODUCT",productId:"SIGNED-A",toUser:String(v._id),location:"Warehouse",password};
- await api("/prepare",transfer,token2,409);
+ await api("/prepare",transfer,token2,400); // recipient cannot transfer to itself
+ await api("/prepare",transfer,winner.token===token?token3:token,409); // non-owner manufacturer
  await api("/prepare",{...transfer,toUser:String(winner.user._id)},winner.token,400);
  const t=await api("/prepare",transfer,winner.token);
  await api("/prepare",transfer,winner.token,409);

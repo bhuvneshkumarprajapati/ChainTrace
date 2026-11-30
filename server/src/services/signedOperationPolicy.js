@@ -21,7 +21,7 @@ function allowed(kind,actor,recipient) {
 }
 function verified(user) {
   const address=normalize(user?.walletAddress);
-  return validDestination(address) && normalize(user?.walletProof?.address)===address &&
+  return validDestination(address) && Boolean(user?.walletProof?.verifiedAt) && normalize(user?.walletProof?.address)===address &&
     Number.isFinite(new Date(user?.walletProof?.verifiedAt).getTime()) &&
     new Date(user.walletProof.verifiedAt).getTime()<=Date.now();
 }

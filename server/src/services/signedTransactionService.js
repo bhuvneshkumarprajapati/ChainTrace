@@ -46,7 +46,7 @@ async function openChain(c){
    if(nonce!==await provider.getTransactionCount(i.source,"pending")||(await provider.getBlock("latest"))?.hash!==block.hash)throw Error("Pending transaction or chain changed");
    return {nonce,preparedBlock:block.number,preparedBlockHash:block.hash};
   }
-  return {genesisHash,close:()=>provider.destroy(),checkBefore,async inspect(i,hash){
+  return {genesisHash,close:()=>provider.destroy(),checkBefore,async originalBlock(i){return (await provider.getBlock(i.preparedBlock))?.hash===i.preparedBlockHash;},async inspect(i,hash){
    if((await provider.getBlock(i.preparedBlock))?.hash!==i.preparedBlockHash)throw Error("Preparation block changed");
    const tx=await provider.getTransaction(hash);
    if(!matches(i,tx)||tx.hash!==hash)throw Error("Unrelated transaction");

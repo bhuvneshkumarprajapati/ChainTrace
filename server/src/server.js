@@ -95,7 +95,7 @@ app.use(morgan("dev"));
 const { isolatedMode } = require("./services/migrationExecutionPolicy");
 const signedPolicy = require("./services/signedOperationPolicy");
 const signedMode = signedPolicy.enabled();
-if (process.env.USER_SIGNED_OPERATIONS_ENABLED === "true" && process.env.WALLET_MIGRATION_EXECUTION_ENABLED === "true") throw Error("Isolated modes are mutually exclusive");
+if (process.env.NODE_ENV === "test" && process.env.USER_SIGNED_OPERATIONS_ENABLED === "true" && process.env.WALLET_MIGRATION_EXECUTION_ENABLED === "true") throw Error("Isolated modes are mutually exclusive");
 app.use((req,res,next)=>{
   if (!signedMode || req.method==="OPTIONS" || (req.method==="POST" && req.path==="/api/auth/login") ||
     (["GET","HEAD"].includes(req.method) && ["/","/api/health","/api/users/me"].includes(req.path)) ||

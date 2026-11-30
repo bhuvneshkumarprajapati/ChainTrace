@@ -25,7 +25,7 @@ export default function SignedOperations(){
  {field("location","Location")}{field("description","Description")}{field("password","Account password","password")}
  <button disabled={busy} className="bg-emerald-700 rounded p-3">Prepare transaction</button>
  </form>:<section className="space-y-3">
- <p>Intent {intent.id}</p><p>{intent.kind}: {intent.productId}</p><p>State: {intent.state}</p><p className="break-all">From: {intent.source}</p>
+ <p>Intent {intent.id}</p><p>{intent.kind}: {intent.productId}</p><p className="break-all">Product hash: {intent.productHash}</p>{Object.entries(intent.details||{}).map(([key,value])=><p key={key} className="break-words">{key}: {String(value)}</p>)}<p>State: {intent.state}</p><p className="break-all">From: {intent.source}</p>
  {intent.destination&&<p className="break-all">To: {intent.destination}</p>}
  {intent.state==="PREPARED"&&!tx&&<>{field("password","Account password","password")}<button disabled={busy} onClick={()=>action(async()=>{const {data}=await api.post(base+"/"+intent.id+"/resume",{password:form.password});setTx(data.transaction);setMessage("Original transaction restored.");})}>Restore prepared transaction</button></>}
  {tx&&<button className="block bg-emerald-700 rounded p-3" disabled={busy||!!hash} onClick={()=>action(async()=>{
