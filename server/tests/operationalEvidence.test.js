@@ -1,0 +1,31 @@
+const assert=require("node:assert/strict");
+const {observation,assemble,manifest,sha,CHECKS,REQUIRED,verifyBundle}=require("../src/services/operationalEvidence");
+const {smoke,routes}=require("../src/services/productionSmoke");
+const commit="a".repeat(40),now=Date.now();
+const {raw,review,bundle,checks,bytes}=require("./operationalFixture");
+async function main(){
+ const transport=async(url,options)=>{
+  assert.equal(options.method,"GET");assert.equal(options.credentials,"omit");assert.equal(options.redirect,"error");assert(!options.headers.Authorization);
+  const [id,,status,type]=routes.find(x=>x[1]===url);
+  const body=type==="html"?'<title>chaintrace</title><div id="root"></div><script type="module"></script>':JSON.stringify(type==="health"?{success:true,database:"connected",message:"ChainTrace backend is healthy"}:type==="migration"?{success:false,migrationAuthorized:false,message:"Migration execution disabled outside isolated test mode"}:{success:false,enabled:false,message:"User-signed operations disabled outside isolated test mode"});
+  return new Response(body,{status,headers:{"content-type":type==="html"?"text/html":"application/json"}});
+ };
+ const s=await smoke(commit,{transport,now});assert.equal(s.result,"PASS");assert.equal(s.source,"SIMULATED");
+ const b=bytes(s);assert.throws(()=>assemble("smoke",b,review(b),{commit,now}));
+ const bad=await smoke(commit,{transport:async()=>new Response("forbidden",{status:403}),now});assert.notEqual(bad.result,"PASS");
+ await assert.rejects(smoke(commit,{transport:async()=>{throw Error("offline");},now,source:"LIVE_READ_ONLY_HTTP"}));
+ const network=await smoke(commit,{transport:async()=>{throw Error("offline");},now});assert.equal(network.result,"BLOCKED");const n=bytes(network);assert.throws(()=>assemble("smoke",n,review(n,checks("smoke")),{commit,now}));
+ const huge=await smoke(commit,{transport:async()=>new Response("x".repeat(262145),{status:200}),now});assert.notEqual(huge.result,"PASS");
+ const incomplete=raw("browser",commit,now,{wrong_network:"NOT_RUN",registration:"NOT_RUN"});assert.throws(()=>assemble("browser",incomplete,review(incomplete,{wrong_network:"PASS",registration:"PASS"}),{commit,now}));
+ const partial=raw("browser",commit,now,{wrong_network:"NOT_RUN"});assert.throws(()=>assemble("browser",partial,review(partial),{commit,now}));assert.equal(assemble("browser",partial,review(partial,{wrong_network:"PASS"}),{commit,now}).checks.wrong_network,"PASS");
+ const failed=raw("browser",commit,now,{wrong_network:"FAIL"});assert.throws(()=>assemble("browser",failed,review(failed,{wrong_network:"PASS"}),{commit,now}));
+ assert.throws(()=>assemble("browser",partial,{...review(partial),rawSha256:"0".repeat(64)},{commit,now}));
+ const {artifacts,rawReports,reviews}=bundle(commit,now);verifyBundle(artifacts,rawReports,reviews,commit,now);
+ assert.throws(()=>verifyBundle(artifacts,{...rawReports,browser:Buffer.from("{}")},reviews,commit,now));
+ const forged={...reviews.smoke,deploymentBinding:{...reviews.smoke.deploymentBinding,after:{...reviews.smoke.deploymentBinding.after,renderCommit:"b".repeat(40)}}};assert.throws(()=>assemble("smoke",rawReports.smoke,forged,{commit,now}));
+ assert.throws(()=>assemble("smoke",rawReports.smoke,review(rawReports.smoke),{commit,now}));
+ const m=manifest(artifacts,commit,now);assert.equal(m.commit,commit);assert.equal(Date.parse(m.expiresAt),now-1000+7*86400000);
+ assert.throws(()=>manifest(artifacts,"b".repeat(40),now));assert.throws(()=>manifest(artifacts,commit,now+8*86400000));
+ console.log("PASS: mocked fixed GET-only smoke checks, strict disabled responses, bounded response, simulation and missing/failed observation refusal, evidence digest and manifest expiry");
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});
