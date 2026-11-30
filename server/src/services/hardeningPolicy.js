@@ -6,7 +6,7 @@ function enabled(e=process.env){
 }
 function localConfig(e=process.env){
  if(!enabled(e))throw Error("Hardening fixture disabled");
- const mapped={...e,WALLET_MIGRATION_EXECUTION_ENABLED:"true",USER_SIGNED_OPERATIONS_ENABLED:"false",
+ const mapped={...e,SECURITY_HARDENING_FIXTURE:"false",WALLET_MIGRATION_EXECUTION_ENABLED:"true",USER_SIGNED_OPERATIONS_ENABLED:"false",
  WALLET_MIGRATION_TEST_RPC:e.HARDENING_TEST_RPC,WALLET_MIGRATION_TEST_CONTRACT:e.HARDENING_TEST_CONTRACT,WALLET_MIGRATION_TEST_CODE_HASH:e.HARDENING_TEST_CODE_HASH};
  const c=migration.localDatabaseConfig(mapped);
  if(!/^chaintrace_migration_test_hardening[a-z0-9]*$/.test(c.dbName))throw Error("Dedicated hardening database required");

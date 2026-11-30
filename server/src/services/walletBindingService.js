@@ -16,12 +16,12 @@ async function atomic(fn){
 // Two uniquely keyed documents reserve both address and account. Never replace an existing binding.
 async function reserve(account,address,session){
  if(!session?.inTransaction())throw Error("Wallet binding requires a transaction");
- address=normalize(address);account=String(account);
- if(!mongoose.isValidObjectId(account)||!validDestination(address))throw Error("Ineligible wallet binding");
+ address=normalize(address);account=String(account).toLowerCase();
+ if(!/^[0-9a-f]{24}$/.test(account)||!validDestination(address))throw Error("Ineligible wallet binding");
  const c=collection();
  for(const [id,kind] of [["wallet:"+address,"WALLET"],["account:"+account,"ACCOUNT"]]){
   const existing=await c.findOne({_id:id},{session});
-  if(existing){if(existing.account!==account||existing.address!==address)throw Object.assign(Error("Wallet binding conflict"),{status:409});}
+  if(existing){if(existing.kind!==kind||existing.account!==account||existing.address!==address)throw Object.assign(Error("Wallet binding conflict"),{status:409});}
   else await c.insertOne({_id:id,kind,account,address,createdAt:new Date()},{session});
  }
 }
@@ -33,4 +33,12 @@ async function claimVerified(account,session){
  if(await User.exists({_id:{$ne:user._id},walletAddress:new RegExp("^\\s*"+address+"\\s*$","i")}).session(session))throw Object.assign(Error("Legacy duplicate wallet"),{status:409});
  await reserve(user._id,address,session);
 }
-module.exports={init,atomic,reserve,claimVerified};
+async function assertBound(account,address,session){
+ account=String(account).toLowerCase();address=normalize(address);
+ if(!/^[0-9a-f]{24}$/.test(account)||!validDestination(address))throw Error("Invalid wallet binding");
+ const c=collection();
+ for(const [id,kind] of [["wallet:"+address,"WALLET"],["account:"+account,"ACCOUNT"]]){
+  if(!await c.findOne({_id:id,kind,account,address},{session:session||undefined}))throw Object.assign(Error("Wallet reservation missing or inconsistent"),{status:409});
+ }
+}
+module.exports={init,atomic,reserve,claimVerified,assertBound};

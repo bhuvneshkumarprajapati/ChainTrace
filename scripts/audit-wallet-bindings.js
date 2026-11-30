@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Offline read-only assessment of an explicitly supplied JSON export (walletAddress, walletProof only).
-const fs=require("node:fs");
-const {assess}=require("../server/src/services/walletAssessmentService");
+import fs from "node:fs";
+import assessment from "../server/src/services/walletAssessmentService.js";
+const {assess}=assessment;
 (async()=>{
  if(process.argv.length!==3)throw Error("Usage: node scripts/audit-wallet-bindings.js /path/to/local-export.json");
  const filename=process.argv[2],stat=fs.statSync(filename);

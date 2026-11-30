@@ -25,13 +25,25 @@ async function main(){
  assert.equal((await finalizedBoundary(p,q)).number,9);
  assert.equal((await verifyFinalizedReceipt(p,q,hash)).status,"FINALIZED");
  assert.equal((await verifyFinalizedReceipt(p,adapter(7),hash)).status,"PENDING_FINALITY");
- assert.equal((await verifyFinalizedReceipt(adapter(10,{receipt:async()=>null}),q,hash)).status,"RECEIPT_MISSING");
+ assert.equal((await verifyFinalizedReceipt(adapter(10,{receipt:async()=>null}),adapter(9,{receipt:async()=>null}),hash)).status,"RECEIPT_MISSING");
+ await assert.rejects(verifyFinalizedReceipt(adapter(10,{receipt:async()=>null}),q,hash));
+ await assert.rejects(verifyFinalizedReceipt(p,adapter(7,{receipt:async()=>({...receipt,status:0})}),hash));
+ await assert.rejects(finalizedBoundary({...p,identity:{chainId:11155111}},{...q,identity:{chainId:11155111}}));
+ const fixture={identity:{...identity,chainId:31337},block:async tag=>({number:tag==="latest"?10:tag,hash:H(tag==="latest"?10:tag),parentHash:H(99)})};
+ await assert.rejects(finalizedBoundary(fixture,null,{fixture:true}));
+ assert(!require("../src/services/signedOperationPolicy").enabled({NODE_ENV:"test",USER_SIGNED_OPERATIONS_ENABLED:"true",SECURITY_HARDENING_FIXTURE:"true"}));
+ assert(!require("../src/services/migrationExecutionPolicy").isolatedMode({NODE_ENV:"test",WALLET_MIGRATION_EXECUTION_ENABLED:"true",SECURITY_HARDENING_FIXTURE:"true"}));
  await assert.rejects(finalizedBoundary(p,p));
  await assert.rejects(finalizedBoundary(p,adapter(10,{block:async()=>null})));
  await assert.rejects(finalizedBoundary(p,adapter(10,{block:async tag=>({number:tag==="finalized"?10:tag,hash:H(999)})})));
  await assert.rejects(verifyFinalizedReceipt(p,adapter(10,{receipt:async()=>({...receipt,status:0})}),hash));
  const reorg=adapter(10,{block:async tag=>{const n=tag==="finalized"?10:tag;return {number:n,hash:H(n===8?99:n)};}});
  assert.equal((await verifyFinalizedReceipt(reorg,q,hash)).status,"REORG_DETECTED");
- console.log("PASS: wallet assessment, isolation gates, dual-provider finality disagreement and reorganization checks");
+ const {spawnSync}=require("node:child_process"),fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"chaintrace-assessment-"));
+ try{const file=path.join(dir,"export.json");fs.writeFileSync(file,JSON.stringify([{walletAddress:a,walletProof:{address:a,verifiedAt:new Date()}}]));
+ const result=spawnSync(process.execPath,[path.resolve(__dirname,"../../scripts/audit-wallet-bindings.js"),file],{encoding:"utf8"});assert.equal(result.status,0,result.stderr);assert.equal(JSON.parse(result.stdout).eligible,1);assert(!result.stdout.includes(a));}
+ finally{fs.rmSync(dir,{recursive:true,force:true});}
+ console.log("PASS: executable offline wallet assessment, mutually exclusive isolation gates, strict identity, dual-provider finality and reorganization checks");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

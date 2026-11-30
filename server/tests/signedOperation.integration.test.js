@@ -112,11 +112,15 @@ async function main(){
  await api("/"+id,undefined,token2,404);
  await stop();await start();
  assert.equal((await api("/active",undefined,winner.token)).intents[0].id,id);
+ const registry=mongoose.connection.db.collection("walletbindings");
+ const key="account:"+String(winner.user._id),binding=await registry.findOne({_id:key});assert(binding);
+ await registry.deleteOne({_id:key});await api("/"+id+"/resume",{password},winner.token,409);await registry.insertOne(binding);
  const restored=await api("/"+id+"/resume",{password},winner.token);assert.deepEqual(restored.transaction,plan.transaction);
  const tx=await sendPrepared(winner.wallet,plan.transaction);await tx.wait(1);
  assert.equal((await api("/"+id+"/recover",{},winner.token)).intent.state,"SUBMITTED");
  assert.equal(await Product.countDocuments(),0);
  await stop();await start();await provider.send("evm_mine",[]);
+ await registry.deleteOne({_id:key});await api("/"+id+"/submit",{transactionHash:tx.hash},winner.token,409);assert.equal(await Product.countDocuments(),0);await registry.insertOne(binding);
  assert.equal((await api("/"+id+"/submit",{transactionHash:tx.hash},winner.token)).intent.state,"COMPLETED");
  assert.equal((await api("/"+id+"/submit",{transactionHash:tx.hash},winner.token)).intent.state,"COMPLETED");
  assert.equal(await Product.countDocuments(),1);assert.equal(await Event.countDocuments(),1);assert.equal(await Transaction.countDocuments(),1);

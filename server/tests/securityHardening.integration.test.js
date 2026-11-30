@@ -34,6 +34,9 @@ async function main(){
  const loser=race[0].status==="fulfilled"?account2:account1;
  assert.equal(await mongoose.connection.db.collection("walletbindings").countDocuments(),2);
  await assert.rejects(reserve(winner,receiver.address));
+ await assert.rejects(reserve(String(winner).toUpperCase(),receiver.address));
+ await reserve(String(winner).toUpperCase(),owner.address);
+ await bindings.assertBound(winner,owner.address);
  assert.equal(await mongoose.connection.db.collection("walletbindings").countDocuments(),2);
  await reserve(loser,receiver.address);
  assert.equal(await mongoose.connection.db.collection("walletbindings").countDocuments(),4);
@@ -54,6 +57,7 @@ async function main(){
  await Event.create({product:row._id,eventType:"MANUFACTURED",fromUser:u._id,blockchainTxHash:tx.hash,blockNumber:receipt.blockNumber});
  await Transaction.create({product:row._id,user:u._id,transactionHash:tx.hash,transactionType:"REGISTER_PRODUCT",blockNumber:receipt.blockNumber,status:"CONFIRMED"});
  const first=await reconciliation.runBatch();assert.equal(first.state,"ACTIVE");assert.equal(first.issues,0);
+ const event=await Event.findOne({product:row._id});
  assert.equal((await reconciliation.runBatch()).number,first.number);
  await mongoose.disconnect();await mongoose.connect(URI);
  assert.equal((await reconciliation.runBatch()).number,first.number);
@@ -72,7 +76,13 @@ async function main(){
  await mongoose.disconnect();await mongoose.connect(URI);
  assert.equal((await reconciliation.runBatch()).state,"REORG_DETECTED");
  assert(await mongoose.connection.db.collection("reconciliationissues").findOne({type:"REORG_DETECTED"}));
+ // Changing contract identity cannot bypass the existing halted checkpoint.
+ const replacement=await new ContractFactory(artifact.abi,artifact.bytecode,other).deploy();await replacement.waitForDeployment();
+ const original=process.env.HARDENING_TEST_CONTRACT;process.env.HARDENING_TEST_CONTRACT=lower(await replacement.getAddress());
+ await assert.rejects(reconciliation.runBatch(),/Fixture identity changed/);
+ process.env.HARDENING_TEST_CONTRACT=original;
+ assert.equal((await reconciliation.runBatch()).state,"REORG_DETECTED");
  assert.equal(await Product.countDocuments(),1);assert.equal(await Event.countDocuments(),1);assert.equal(await Transaction.countDocuments(),1);
- console.log("PASS: atomic wallet uniqueness, provider-only reads, finality, durable checkpoint restart, external transfer detection and persistent reorg halt");
+ console.log("PASS: canonical account uniqueness, provider-only evidence, finality, durable checkpoint restart, external transfer detection, reorg halt and fixture identity pinning");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{await mongoose.disconnect();provider.destroy();});

@@ -57,6 +57,8 @@ async function accounts(i,session){
  return {actor,receiver,p};
 }
 async function locks(i,session){
+ await bindings.assertBound(i.actor,i.source,session);
+ if(i.recipient)await bindings.assertBound(i.recipient,i.destination,session);
  for(const key of [productKey(i.productId),signerKey(i)]){
   if(!await Reservation.exists({_id:key,intent:i._id,actor:i.actor}).session(session||null))throw fail("Operation reservation lost");
  }
@@ -143,6 +145,8 @@ router.post("/prepare",run(async(req,chain)=>{
   const current=await accounts(i,session);
   await bindings.claimVerified(i.actor,session);
   if(i.recipient)await bindings.claimVerified(i.recipient,session);
+  await bindings.assertBound(i.actor,i.source,session);
+  if(i.recipient)await bindings.assertBound(i.recipient,i.destination,session);
   if(current.actor.password!==actor.password)throw fail("Credentials changed");
   await checkHistory(i,chain,session);
   Object.assign(i,await chain.checkBefore(i));i.data=dataFor(i);i.signingExpiresAt=new Date(Date.now()+300000);

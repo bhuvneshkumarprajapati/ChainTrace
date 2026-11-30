@@ -5,6 +5,7 @@ const ABI=["function getProduct(string) view returns (string,string,address,addr
  "event ProductTransferred(string indexed productId,address indexed from,address indexed to,uint256 timestamp)",
  "event SupplyChainEventAdded(string indexed productId,string eventType,address indexed from,address indexed to,uint256 timestamp)"];
 const iface=new Interface(ABI);
+const logEvidence=l=>Object.freeze({address:l.address,topics:Object.freeze([...l.topics]),data:l.data,blockNumber:l.blockNumber,blockHash:l.blockHash,transactionHash:l.transactionHash,index:l.index});
 // No signer, broadcast, raw RPC or mutable contract exposed. Only explicitly isolated endpoints.
 async function openReadOnly(){
  const c=localConfig(),request=new FetchRequest(c.url);request.timeout=10000;
@@ -17,9 +18,9 @@ async function openReadOnly(){
   const contract=new Contract(c.contract,ABI,p);
   return Object.freeze({identity:Object.freeze({chainId:c.chainId,contract:c.contract,genesisHash:genesis.hash,codeHash:c.codeHash}),
    block:async tag=>{const b=await p.getBlock(tag);return b&&Object.freeze({number:b.number,hash:b.hash,parentHash:b.parentHash});},
-   receipt:async hash=>{const r=await p.getTransactionReceipt(hash);return r&&Object.freeze({hash:r.hash,blockNumber:r.blockNumber,blockHash:r.blockHash,status:r.status});},
+   receipt:async hash=>{const r=await p.getTransactionReceipt(hash);return r&&Object.freeze({hash:r.hash,blockNumber:r.blockNumber,blockHash:r.blockHash,status:r.status,logs:Object.freeze(r.logs.map(logEvidence))});},
    product:async(id,block)=>Object.freeze(Array.from(await contract.getProduct(id,{blockTag:block}))),
-   logs:async(from,to)=>{if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<0||to<from||to-from>=100)throw Error("Invalid scan bounds");const logs=await p.getLogs({address:c.contract,fromBlock:from,toBlock:to,topics:[[...iface.fragments.filter(x=>x.type==="event").map(x=>x.topicHash)]]});return logs.map(l=>Object.freeze({address:l.address,topics:Object.freeze([...l.topics]),data:l.data,blockNumber:l.blockNumber,blockHash:l.blockHash,transactionHash:l.transactionHash,index:l.index}));},
+   logs:async(from,to)=>{if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<0||to<from||to-from>=100)throw Error("Invalid scan bounds");const logs=await p.getLogs({address:c.contract,fromBlock:from,toBlock:to,topics:[[...iface.fragments.filter(x=>x.type==="event").map(x=>x.topicHash)]]});return Object.freeze(logs.map(logEvidence));},
    close:()=>p.destroy()});
  }catch(e){p.destroy();throw e;}
 }
