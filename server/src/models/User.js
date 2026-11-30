@@ -71,6 +71,18 @@ const userSchema = new mongoose.Schema(
       }, { _id: false }),
       select: false,
     },
+    walletMigrationChallenge: {
+      type: new mongoose.Schema({
+        nonce: String, source: String, destination: String, expiresAt: Date,
+      }, { _id: false }),
+      select: false,
+    },
+    walletMigrationProof: {
+      type: new mongoose.Schema({
+        source: String, destination: String, verifiedAt: Date, expiresAt: Date,
+      }, { _id: false }),
+      select: false,
+    },
     walletAddress: {
       type: String,
       trim: true,

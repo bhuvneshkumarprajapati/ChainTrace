@@ -296,6 +296,10 @@ export default function Dashboard() {
   const [user, setUser] = useState(null);
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletNotice, setWalletNotice] = useState("");
+  const [migrationPassword, setMigrationPassword] = useState("");
+  const [migrationStatus, setMigrationStatus] = useState(null);
+  const [migrationBusy, setMigrationBusy] = useState(false);
+  const [migrationNotice, setMigrationNotice] = useState("");
 
   const [products, setProducts] = useState([]);
 
@@ -648,6 +652,42 @@ export default function Dashboard() {
     } finally {
       setWalletBusy(false);
     }
+  };
+
+  const refreshMigration = async () => {
+    setMigrationBusy(true);
+    setMigrationNotice("");
+    setMigrationStatus(null);
+    try {
+      const { data } = await api.get("/users/wallet/migration/status");
+      setMigrationStatus(data);
+    } catch (error) {
+      setMigrationNotice(error.response?.data?.message || "Unable to assess ownership.");
+    } finally { setMigrationBusy(false); }
+  };
+
+  const verifyDestination = async () => {
+    if (migrationBusy || !migrationPassword) return;
+    setMigrationBusy(true);
+    setMigrationNotice("");
+    setMigrationStatus(null);
+    const password = migrationPassword;
+    setMigrationPassword("");
+    try {
+      const provider = window.ethereum;
+      if (!provider?.request) throw new Error("Install a compatible browser wallet.");
+      const [destination] = await provider.request({ method: "eth_requestAccounts" });
+      if (!destination) throw new Error("Select your new wallet.");
+      const { data } = await api.post("/users/wallet/migration/challenge", { destination, password });
+      const messageHex = "0x" + Array.from(new TextEncoder().encode(data.message), byte => byte.toString(16).padStart(2, "0")).join("");
+      const signature = await provider.request({ method: "personal_sign", params: [messageHex, destination] });
+      await api.post("/users/wallet/migration/verify", { signature });
+      setMigrationNotice("Destination signature verified. No wallet or product was changed.");
+      const status = await api.get("/users/wallet/migration/status");
+      setMigrationStatus(status.data);
+    } catch (error) {
+      setMigrationNotice(error.response?.data?.message || (error.code === 4001 ? "Wallet request cancelled." : error.message || "Verification failed."));
+    } finally { setMigrationBusy(false); }
   };
 
   const copyWallet = async () => {
@@ -1439,6 +1479,31 @@ export default function Dashboard() {
               </button>
               <p className="mt-2 text-xs text-zinc-400">Sign a message only. No transaction or gas fee. Never use public test keys for production.</p>
               {walletNotice && <p role="status" className="mt-2 text-xs text-zinc-300">{walletNotice}</p>}
+              <section className="mt-6 border-t border-white/10 pt-4 space-y-3">
+                <h3 className="font-semibold text-zinc-100">Wallet migration readiness</h3>
+                <p className="text-xs text-zinc-400">Verification only. Select your new wallet in the browser extension. No transfers or wallet replacement are enabled.</p>
+                <label className="block text-xs text-zinc-300">
+                  Confirm account password
+                  <input type="password" autoComplete="current-password" value={migrationPassword}
+                    onChange={event => setMigrationPassword(event.target.value)} disabled={migrationBusy}
+                    className="mt-1 w-full rounded-lg border border-white/10 bg-black/30 p-2" />
+                </label>
+                <button type="button" disabled={migrationBusy || !migrationPassword} onClick={verifyDestination}
+                  className="rounded-lg border border-emerald-400/30 px-3 py-2 text-sm text-emerald-300 disabled:opacity-50">Verify new wallet</button>
+                <button type="button" disabled={migrationBusy} onClick={refreshMigration}
+                  className="ml-2 rounded-lg border border-white/10 px-3 py-2 text-sm disabled:opacity-50">Check ownership</button>
+                {migrationBusy && <p role="status" className="text-xs">Checking…</p>}
+                {migrationNotice && <p role="status" className="text-xs text-zinc-300">{migrationNotice}</p>}
+                {migrationStatus && <div className="space-y-2 text-xs text-zinc-300">
+                  <p>Destination: {migrationStatus.destinationProof ? migrationStatus.destinationProof.destination : "Not verified or expired"}</p>
+                  <p>Assessment: {migrationStatus.reconciliation.assessment.replaceAll("_", " ")}</p>
+                  <p>Migration authorization: disabled. Review covers database-linked products only.</p>
+                  {migrationStatus.reconciliation.truncated && <p>Inventory exceeds review limit; manual reconciliation required.</p>}
+                  <ul className="max-h-48 overflow-auto space-y-1">
+                    {migrationStatus.reconciliation.items.map(item => <li key={item.productId}>{item.productId}: {item.result.replaceAll("_", " ")}</li>)}
+                  </ul>
+                </div>}
+              </section>
 
             </div>
 
