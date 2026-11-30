@@ -5,13 +5,14 @@ cd "$(dirname "$0")/.."
 mongo="chaintrace-migration-ci-$$"
 tmp="$(mktemp -d)"
 hardhat_pid=""
+mongo_id=""
 cleanup() {
   if [[ -n "$hardhat_pid" ]]; then kill -- "-$hardhat_pid" 2>/dev/null || true; fi
-  docker rm -f "$mongo" >/dev/null 2>&1 || true
+  if [[ -n "$mongo_id" ]]; then docker rm -f "$mongo_id" >/dev/null 2>&1 || true; fi
   rm -rf "$tmp"
 }
 trap cleanup EXIT
-docker run -d --name "$mongo" -p 127.0.0.1:27027:27017 mongo:7.0 --replSet rs0 --bind_ip_all >/dev/null
+mongo_id="$(docker run -d --name "$mongo" -p 127.0.0.1:27027:27017 mongo:7.0 --replSet rs0 --bind_ip_all)"
 for i in $(seq 1 60); do
   if docker exec "$mongo" mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' 2>/dev/null | grep -qx 1; then break; fi
   sleep 1
@@ -37,6 +38,7 @@ done
 case "${1:-migration}" in
   migration) test_file=walletMigration.integration.test.js ;;
   signed) test_file=signedOperation.integration.test.js ;;
+  hardening) test_file=securityHardening.integration.test.js ;;
   *) echo "Unknown fixture"; exit 2 ;;
 esac
 env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 node "server/tests/$test_file"

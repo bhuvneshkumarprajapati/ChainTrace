@@ -1,4 +1,4 @@
-const {normalize,validDestination,publicTestWallets}=require("./walletMigrationService");
+const {normalize,validDestination}=require("./walletMigrationService");
 const {isAddress,ZeroAddress}=require("ethers");
 // Consume a read-only cursor or exported fixture records; never update or report raw addresses/identities.
 async function assess(rows,{maxRows=100000}={}){
