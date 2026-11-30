@@ -90,6 +90,14 @@ app.use(morgan("dev"));
 // ====================
 // API Routes
 // ====================
+// Isolated execution mode uses pre-seeded fixtures: disable ordinary writes
+// for the entire lifetime of the isolated test process, not just during a job.
+const { isolatedMode } = require("./services/migrationExecutionPolicy");
+app.use((req, res, next) => {
+  if (!isolatedMode() || ["GET", "HEAD", "OPTIONS"].includes(req.method) ||
+    req.path === "/api/auth/login" || req.path.startsWith("/api/users/wallet/migration/execution/")) return next();
+  return res.status(423).json({ success: false, message: "Ordinary writes disabled in isolated migration test mode" });
+});
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/products", productRoutes);
