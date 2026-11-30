@@ -39,6 +39,7 @@ function walletProofMessage(userId, challenge) {
   ].join("\n");
 }
 
+router.use("/wallet/migration/execution", require("./walletMigrationExecutionRoutes"));
 router.use("/wallet/migration", require("./walletMigrationRoutes"));
 
 // Read-only migration assessment; never changes wallet or ownership.

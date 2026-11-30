@@ -90,6 +90,16 @@ app.use(morgan("dev"));
 // ====================
 // API Routes
 // ====================
+// Isolated execution mode uses pre-seeded fixtures: disable ordinary writes
+// for the entire lifetime of the isolated test process, not just during a job.
+const { isolatedMode } = require("./services/migrationExecutionPolicy");
+app.use((req, res, next) => {
+  if (!isolatedMode() || req.method === "OPTIONS" ||
+    (req.method === "POST" && req.path === "/api/auth/login") ||
+    (["GET","HEAD"].includes(req.method) && ["/","/api/health"].includes(req.path)) ||
+    req.path.startsWith("/api/users/wallet/migration/execution/")) return next();
+  return res.status(423).json({ success: false, message: "Ordinary writes disabled in isolated migration test mode" });
+});
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/products", productRoutes);
@@ -150,7 +160,7 @@ app.use((err, req, res, next) => {
 // Start Server
 // ====================
 connectDB().then(() => {
-  app.listen(PORT, "0.0.0.0", () => {
+  app.listen(PORT, isolatedMode() ? "127.0.0.1" : "0.0.0.0", () => {
     console.log("ChainTrace server running on port " + PORT);
   });
 }).catch((error) => {

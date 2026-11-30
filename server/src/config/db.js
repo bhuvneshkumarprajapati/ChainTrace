@@ -2,7 +2,17 @@ const mongoose = require("mongoose");
 
 const connectDB = async () => {
   try {
+    const policy = require("../services/migrationExecutionPolicy");
+    const local = policy.isolatedMode() ? policy.localDatabaseConfig() : null;
     await mongoose.connect(process.env.MONGO_URI);
+    if (local) {
+      const hello = await mongoose.connection.db.admin().command({hello:1});
+      if (mongoose.connection.name !== local.dbName || hello.setName !== local.replicaSet || hello.isWritablePrimary !== true)
+        throw Error("Fixture database must be the direct replica-set primary");
+      for (const Model of [require("../models/WalletMigration"),require("../models/WalletReservation"),require("../models/AuditLog")]) {
+        try { await Model.createCollection(); } catch (error) { if (error.code !== 48) throw error; }
+      }
+    }
 
     console.log("MongoDB connected successfully");
   } catch (error) {
