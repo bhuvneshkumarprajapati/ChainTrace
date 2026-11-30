@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "node tests/productHashService.test.js && node tests/verificationLogic.test.js && node tests/productTampering.test.js && node tests/walletProof.test.js && node tests/walletMigration.test.js && node tests/walletMigrationExecution.test.js && node tests/signedOperation.test.js && node tests/securityHardening.test.js && node tests/stagingRehearsal.test.js && node tests/activationReadiness.test.js && node tests/preproductionWallet.test.js && node tests/operationalEvidence.test.js && node tests/pilotReadiness.test.js"
+    "test": "node tests/productHashService.test.js && node tests/verificationLogic.test.js && node tests/productTampering.test.js && node tests/walletProof.test.js && node tests/walletMigration.test.js && node tests/walletMigrationExecution.test.js && node tests/signedOperation.test.js && node tests/securityHardening.test.js && node tests/stagingRehearsal.test.js && node tests/activationReadiness.test.js && node tests/preproductionWallet.test.js && node tests/operationalEvidence.test.js && node tests/pilotReadiness.test.js && node tests/pilotExecution.test.js && node tests/pilotBrowserSafety.test.js"
   },
   "keywords": [],
   "author": "",
@@ -20,10 +20,13 @@
     "express-rate-limit": "^8.1.0",
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.18.2",
+    "mongoose": "8.24.7",
     "morgan": "^1.10.1"
   },
   "devDependencies": {
     "nodemon": "^3.1.10"
+  },
+  "overrides": {
+    "body-parser": "2.4.0"
   }
 }
