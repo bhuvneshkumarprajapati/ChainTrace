@@ -8,7 +8,7 @@ const ABI=[
  "event ProductTransferred(string indexed productId,address indexed from,address indexed to,uint256 timestamp)"
 ];
 const iface=new Interface(ABI);
-const dataFor=i=>i.kind==="REGISTER_PRODUCT"?iface.encodeFunctionData("registerProduct",[i.productId,i.productHash]):
+const dataFor=i=>i.cutoverPermit?require("./cutoverPermit").dataFor(i):i.kind==="REGISTER_PRODUCT"?iface.encodeFunctionData("registerProduct",[i.productId,i.productHash]):
  iface.encodeFunctionData("transferProduct",[i.productId,i.destination,i.details.location,i.details.description+" [ChainTrace intent "+i._id+"]"]);
 const unsigned=i=>({from:i.source,to:i.contract,chainId:"0x"+i.chainId.toString(16),nonce:"0x"+i.nonce.toString(16),value:"0x0",data:i.data});
 function matches(i,tx) {

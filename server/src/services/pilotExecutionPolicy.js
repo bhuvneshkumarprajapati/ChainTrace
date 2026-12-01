@@ -13,14 +13,15 @@ function enabled(e=process.env){
  return e.NODE_ENV==="test"&&e.CHAINTRACE_DISPOSABLE_FIXTURE==="1"&&e.CHAINTRACE_PILOT_FIXTURE==="true"&&e.USER_SIGNED_OPERATIONS_ENABLED==="true"&&e.WALLET_MIGRATION_EXECUTION_ENABLED!=="true"&&e.SECURITY_HARDENING_FIXTURE!=="true"&&!e.RENDER&&!e.RENDER_SERVICE_ID&&!e.VERCEL&&!e.VERCEL_ENV;
 }
 function config(base,e=process.env){
- if(!enabled(e)||!/^chaintrace_migration_test_signedpilot[a-f0-9]{12}$/.test(base.dbName)||base.chainId!==31337||base.url!=="http://127.0.0.1:18545/"||base.replicaSet!=="rs0"||e.MONGO_URI!=="mongodb://127.0.0.1:27027/"+base.dbName+"?directConnection=true&replicaSet=rs0"||e.PILOT_SECOND_RPC!=="http://127.0.0.1:18546/"||!commitValid(e.PILOT_EXPECTED_COMMIT)||!DIGEST.test(e.PILOT_PLAN_SHA256||"")||!DIGEST.test(e.PILOT_TRUST_SHA256||"")||!hash(e.PILOT_GENESIS_HASH)||!id(e.PILOT_MONGO_PROCESS_ID))throw fail("Disposable pilot configuration denied");
- return {...base,pilot:true,secondUrl:e.PILOT_SECOND_RPC,commit:e.PILOT_EXPECTED_COMMIT,planSha256:e.PILOT_PLAN_SHA256,trustSha256:e.PILOT_TRUST_SHA256,genesisHash:e.PILOT_GENESIS_HASH,mongoProcessId:e.PILOT_MONGO_PROCESS_ID};
+ const cutover=base.dbName.startsWith("chaintrace_migration_test_signedpilotcutover");
+ if(cutover!==(e.CHAINTRACE_CUTOVER_FIXTURE==="1")||!enabled(e)||!/^chaintrace_migration_test_signedpilot(?:cutover)?[a-f0-9]{12}$/.test(base.dbName)||base.chainId!==31337||base.url!=="http://127.0.0.1:18545/"||base.replicaSet!=="rs0"||e.MONGO_URI!=="mongodb://127.0.0.1:27027/"+base.dbName+"?directConnection=true&replicaSet=rs0"||e.PILOT_SECOND_RPC!=="http://127.0.0.1:18546/"||!commitValid(e.PILOT_EXPECTED_COMMIT)||!DIGEST.test(e.PILOT_PLAN_SHA256||"")||!DIGEST.test(e.PILOT_TRUST_SHA256||"")||!hash(e.PILOT_GENESIS_HASH)||!id(e.PILOT_MONGO_PROCESS_ID))throw fail("Disposable pilot configuration denied");
+ return {...base,pilot:true,cutover,secondUrl:e.PILOT_SECOND_RPC,commit:e.PILOT_EXPECTED_COMMIT,planSha256:e.PILOT_PLAN_SHA256,trustSha256:e.PILOT_TRUST_SHA256,genesisHash:e.PILOT_GENESIS_HASH,mongoProcessId:e.PILOT_MONGO_PROCESS_ID};
 }
 function validateEnvelope(doc,c){
  if(!c?.pilot||c.chainId!==31337||!doc||doc._id!=="pilot"||typeof doc.plan!=="string"||Buffer.byteLength(doc.plan)>65536||sha(doc.plan)!==c.planSha256||!exact(doc.signatures,ROLES)||!exact(doc.trust,ROLES)||!Number.isSafeInteger(doc.revision)||doc.revision<0||!["READY","HALTED"].includes(doc.state)||!(doc.activeIntent===null||id(doc.activeIntent)))throw fail("Pilot authorization unavailable");
  if(doc.state==="HALTED"&&(!(doc.haltedAt instanceof Date)||!Number.isFinite(doc.haltedAt.getTime())||typeof doc.haltReason!=="string"||!doc.haltReason)||doc.state==="READY"&&(doc.haltedAt!=null||doc.haltReason!=null))throw fail("Pilot halt state inconsistent");
  const p=JSON.parse(doc.plan),fingerprints={};
- if(!exact(p,["schema","scope","commit","dbName","chainId","contract","genesisHash","codeHash","operator","accounts","products","startsAt","expiresAt","evidenceExpiresAt","walletApprovalExpiresAt","productionExecutionAuthorized"])||p.schema!==1||p.scope!=="DISPOSABLE_PILOT_ONLY"||p.commit!==c.commit||p.dbName!==c.dbName||p.chainId!==31337||p.contract!==c.contract||p.genesisHash!==c.genesisHash||p.codeHash!==c.codeHash||p.productionExecutionAuthorized!==false||!id(p.operator))throw fail("Pilot authorization identity mismatch");
+ if(!exact(p,["schema","scope","commit","dbName","chainId","contract","genesisHash","codeHash","operator","accounts","products","startsAt","expiresAt","evidenceExpiresAt","walletApprovalExpiresAt","productionExecutionAuthorized",...(c.cutover?["cutover"]:[])])||p.schema!==1||p.scope!=="DISPOSABLE_PILOT_ONLY"||p.commit!==c.commit||p.dbName!==c.dbName||p.chainId!==31337||p.contract!==c.contract||p.genesisHash!==c.genesisHash||p.codeHash!==c.codeHash||p.productionExecutionAuthorized!==false||!id(p.operator))throw fail("Pilot authorization identity mismatch");
  if(!Array.isArray(p.accounts)||p.accounts.length<1||p.accounts.length>2||!p.accounts.every(a=>exact(a,["id","wallet"])&&id(a.id)&&addr(a.wallet)&&a.id!==p.operator)||new Set(p.accounts.map(a=>a.id)).size!==p.accounts.length||new Set(p.accounts.map(a=>a.wallet)).size!==p.accounts.length)throw fail("Pilot account scope denied");
  if(!Array.isArray(p.products)||p.products.length<1||p.products.length>5||!p.products.every(x=>exact(x,["id","account","hash"])&&pid(x.id)&&p.accounts.some(a=>a.id===x.account)&&hash(x.hash))||new Set(p.products.map(x=>x.id)).size!==p.products.length||new Set(p.products.map(x=>x.hash)).size!==p.products.length)throw fail("Pilot product scope denied");
  const start=timestamp(p.startsAt),end=timestamp(p.expiresAt);
@@ -31,6 +32,7 @@ function validateEnvelope(doc,c){
   fingerprints[role]=sha(key.export({format:"der",type:"spki"}));
  }
  if(new Set(Object.values(fingerprints)).size!==3||sha(JSON.stringify(fingerprints))!==c.trustSha256)throw fail("Pilot trust pin mismatch");
+ if(c.cutover)require("./cutoverPermit").validatePlan(p,c);
  return p;
 }
 function scope(p,i){

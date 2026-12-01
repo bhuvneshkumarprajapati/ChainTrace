@@ -9,7 +9,7 @@ const {generateProductHash}=require("./productHashService");
 const Reservation=require("../models/OperationReservation"),Event=require("../models/SupplyChainEvent"),Transaction=require("../models/Transaction");
 const integrity=()=>Object.assign(Error("Pilot inventory or reservation inconsistent"),{status:409,pilotHalt:"INTEGRITY_MISMATCH"});
 const detailsKeys=["name","category","description","location","ipfsHash"];
-function intentIntegrity(c,p,i){policy.scope(p,i);if(i.chainId!==c.chainId||i.contract!==c.contract||i.codeHash!==c.codeHash||i.genesisHash!==c.genesisHash||i.manufacturerAddress!==i.source||!i.details||Object.keys(i.details).length!==detailsKeys.length||!detailsKeys.every(k=>typeof i.details[k]==="string")||generateProductHash({productId:i.productId,...i.details})!==i.productHash)throw integrity();}
+function intentIntegrity(c,p,i){policy.scope(p,i);if(c.cutover&&i.cutoverPermit&&JSON.stringify(i.cutoverPermit)!==JSON.stringify(p.cutover.permits[i.productId]))throw integrity();if(i.chainId!==c.chainId||i.contract!==c.contract||i.codeHash!==c.codeHash||i.genesisHash!==c.genesisHash||i.manufacturerAddress!==i.source||!i.details||Object.keys(i.details).length!==detailsKeys.length||!detailsKeys.every(k=>typeof i.details[k]==="string")||generateProductHash({productId:i.productId,...i.details})!==i.productHash)throw integrity();}
 function collection(c){const actual=connected({binding:true});if(!actual.pilot||actual.dbName!==c.dbName||actual.planSha256!==c.planSha256||actual.mongoProcessId!==c.mongoProcessId||mongoose.connection.getClient().options.hosts[0].port!==27027)throw policy.fail("Pilot database denied");return mongoose.connection.db.collection("pilotfixturestate");}
 async function load(c,session){const doc=await collection(c).findOne({_id:"pilot"},{session:session||undefined});return {doc,p:policy.validateEnvelope(doc,c)};}
 async function actorCheck(p,i,session){
@@ -18,20 +18,21 @@ async function actorCheck(p,i,session){
  const proof=new Date(u?.walletProof?.verifiedAt).getTime();
  if(!u||u.role!=="MANUFACTURER"||normalize(u.walletAddress)!==i.source||normalize(u.walletProof?.address)!==i.source||!Number.isFinite(proof)||proof>Date.now()||Date.now()-proof>90*86400000)throw policy.fail("Pilot wallet proof denied");
 }
-async function status(c,user){const {doc,p}=await load(c);const a=p.accounts.find(x=>x.id===String(user._id)&&x.wallet===normalize(user.walletAddress));if(!a||user.role!=="MANUFACTURER")throw policy.fail("Pilot account denied");return {pilot:true,canPrepare:doc.state==="READY"&&Date.now()>=Date.parse(p.startsAt)&&Date.now()<Date.parse(p.expiresAt)&&doc.activeIntent===null,canSign:doc.state==="READY"&&Date.now()>=Date.parse(p.startsAt)&&Date.now()<Date.parse(p.expiresAt),halted:doc.state==="HALTED",expiresAt:p.expiresAt,products:p.products.filter(x=>x.account===a.id).map(x=>x.id),productionExecutionAuthorized:false};}
+async function status(c,user){const {doc,p}=await load(c);const a=p.accounts.find(x=>x.id===String(user._id)&&x.wallet===normalize(user.walletAddress));if(!a||user.role!=="MANUFACTURER")throw policy.fail("Pilot account denied");return {pilot:true,...(c.cutover?{cutover:true,releaseId:p.cutover.releaseId,reviewers:p.cutover.reviewers}:{}),canPrepare:doc.state==="READY"&&Date.now()>=Date.parse(p.startsAt)&&Date.now()<Date.parse(p.expiresAt)&&doc.activeIntent===null,canSign:doc.state==="READY"&&Date.now()>=Date.parse(p.startsAt)&&Date.now()<Date.parse(p.expiresAt),halted:doc.state==="HALTED",expiresAt:p.expiresAt,products:p.products.filter(x=>x.account===a.id).map(x=>x.id),productionExecutionAuthorized:false};}
 async function touch(c,i,session,action){
  if(!session?.inTransaction())throw policy.fail("Pilot state requires transaction");
  const {doc,p}=await load(c,session);intentIntegrity(c,p,i);
+ if(c.cutover&&action!=="prepare"&&(!i.cutoverPermit||i.data!==require("./cutoverPermit").dataFor(i)))throw integrity();
  if(action==="prepare"||action==="resume"||action==="sign"){
   await actorCheck(p,i,session);
   const now=Date.now(),expiry=policy.canPrepare(doc,p,now);if(action==="prepare"?(doc.activeIntent!==null):doc.activeIntent!==String(i._id))throw policy.fail("Global pilot slot reserved",409);
   if(action==="prepare"&&await Intent.exists({productId:i.productId}).session(session))throw policy.fail("Pilot product already attempted",409);
-  if(action==="prepare"){i.pilotPreparedAt=new Date(now);i.signingExpiresAt=new Date(expiry);}else{policy.immutableExpiry(i,p,now);if(action==="sign"&&!i.pilotSignIssuedAt)i.pilotSignIssuedAt=new Date(now);}
+  if(action==="prepare"){i.pilotPreparedAt=new Date(now);if(c.cutover){i.cutoverPermit=p.cutover.permits[i.productId];if(now<i.cutoverPermit.validAfter*1000||now>=i.cutoverPermit.expiresAt*1000)throw policy.fail("Cutover permit expired or not yet valid",423);}i.signingExpiresAt=new Date(c.cutover?Math.min(expiry,i.cutoverPermit.expiresAt*1000):expiry);}else{policy.immutableExpiry(i,p,now);if(action==="sign"&&!i.pilotSignIssuedAt)i.pilotSignIssuedAt=new Date(now);}
  }else if(doc.activeIntent!==String(i._id))throw policy.fail("Global pilot reservation lost",409);
  const patch={activeIntent:action==="complete"?null:String(i._id)};if(action==="quarantine"&&doc.state==="READY")Object.assign(patch,{state:"HALTED",haltReason:"REVERTED_LATE_OR_UNAUTHORIZED",haltedAt:new Date()});
  const r=await collection(c).updateOne({_id:"pilot",revision:doc.revision,state:doc.state,activeIntent:doc.activeIntent},{$set:patch,$inc:{revision:1}},{session});if(r.modifiedCount!==1)throw policy.fail("Concurrent pilot change",409);
 }
-async function assertScope(c,i){const {p}=await load(c);intentIntegrity(c,p,i);}
+async function assertScope(c,i){const {p}=await load(c);intentIntegrity(c,p,i);if(c.cutover&&i.data&&(!i.cutoverPermit||i.data!==require("./cutoverPermit").dataFor(i)))throw integrity();}
 // Only exact canonical mined observations persisted before halt can resolve same-second ambiguity.
 async function classify(c,i,e,session){const {doc,p}=await load(c,session);intentIntegrity(c,p,i);if(!e.blockHash)return e;const issued=new Date(i.pilotSignIssuedAt).getTime(),created=new Date(i.pilotPreparedAt).getTime(),expiry=new Date(i.signingExpiresAt).getTime(),mined=e.minedAt;
  const observedBeforeHalt=i.pilotObservedBlockHash===e.blockHash&&i.transactionHash===e.transactionHash&&i.pilotObservedAt instanceof Date&&doc.haltedAt instanceof Date&&i.pilotObservedAt.getTime()<doc.haltedAt.getTime();
