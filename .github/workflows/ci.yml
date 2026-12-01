@@ -60,8 +60,6 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Generate compatible frontend remediation candidate
-        run: node scripts/release-dependency-candidate.cjs .
       - name: Assess frontend npm dependencies
         run: node scripts/release-dependency-audit.cjs . --gate
 
@@ -113,7 +111,7 @@ jobs:
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
           cp blockchain/package.json blockchain/package-lock.json "$tmp/"
-          (cd "$tmp" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund && (npm audit fix --package-lock-only --ignore-scripts --no-fund || test "$?" = 1))
+          (cd "$tmp" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund)
           node scripts/release-dependency-audit.cjs "$tmp" blockchain/package-lock.json
       - name: Install blockchain dependencies
         run: npm ci

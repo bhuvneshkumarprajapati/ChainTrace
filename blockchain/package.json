@@ -30,6 +30,9 @@
   },
   "overrides": {
     "zod": "4.6.7",
-    "minimatch@10": "11.0.10"
+    "minimatch": "11.0.10",
+    "glob@7.1.7": {
+      "minimatch": "3.1.5"
+    }
   }
 }
