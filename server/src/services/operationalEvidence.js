@@ -37,10 +37,12 @@ function assemble(id,rawBytes,review,{commit,now=Date.now()}){
   const expected={frontend_200:200,health_200:200,migration_403:403,signed_capability_403:403,signed_active_403:403};
   if(!exact(d,[...Object.keys(expected),"startedAt","finishedAt","commitBinding"])||!Object.entries(expected).every(([k,status])=>exact(d[k],["httpStatus"])&&d[k].httpStatus===status))throw Error("Smoke HTTP observation inconsistent");
   for(const [name,b] of Object.entries(binding)){
-   if(!exact(b,["observedAt","githubCommit","renderCommit","renderDeployId","renderStatus","vercelCommit","vercelDeploymentId","vercelAliasDeploymentId","vercelState"])||b.githubCommit!==commit||b.renderCommit!==commit||b.vercelCommit!==commit||b.renderStatus!=="live"||b.vercelState!=="READY"||!/^dep-[a-z0-9]+$/.test(b.renderDeployId)||!/^dpl_[A-Za-z0-9]+$/.test(b.vercelDeploymentId)||b.vercelAliasDeploymentId!==b.vercelDeploymentId)throw Error("Deployment mismatch");
+   if(!exact(b,["observedAt","githubCommit","renderCommit","renderDeployId","renderStatus","vercelCommit","vercelDeploymentId","vercelAliasDeploymentId","vercelState","renderServiceId","vercelProjectId","vercelAlias","renderLiveAt","vercelAliasUpdatedAt"])||b.githubCommit!==commit||b.renderCommit!==commit||b.vercelCommit!==commit||b.renderStatus!=="live"||b.vercelState!=="READY"||!/^dep-[a-z0-9]+$/.test(b.renderDeployId)||!/^dpl_[A-Za-z0-9]+$/.test(b.vercelDeploymentId)||b.vercelAliasDeploymentId!==b.vercelDeploymentId)throw Error("Deployment mismatch");
    const t=timestamp(b.observedAt);if(t>now||(name==="before"?(t>start||start-t>300000):(t<finish||t-finish>300000)))throw Error("Deployment observation timing");
   }
   if(binding.before.renderDeployId!==binding.after.renderDeployId||binding.before.vercelDeploymentId!==binding.after.vercelDeploymentId)throw Error("Deployment changed");
+  for(const b of [binding.before,binding.after]){if(b.renderServiceId!=="srv-dbeftqom7kps73dp36f0"||b.vercelProjectId!=="prj_Aqr9b4GVxos5x7BOClVSAxDccsG9"||b.vercelAlias!=="chain-trace-red.vercel.app"||timestamp(b.renderLiveAt)>timestamp(binding.before.observedAt)||timestamp(b.vercelAliasUpdatedAt)>timestamp(binding.before.observedAt))throw Error("Deployment target or activation time mismatch");}
+  for(const k of ["renderLiveAt","vercelAliasUpdatedAt"])if(binding.before[k]!==binding.after[k])throw Error("Deployment activation changed");
  }
  const checks={...raw.checks};
  for(const [key,value] of Object.entries(review.manualChecks)){if(!MANUAL[id].includes(key)||!["NOT_RUN","UNVERIFIED"].includes(checks[key])||value!=="PASS")throw Error("Cannot override observed result");checks[key]=value;}
