@@ -17,7 +17,8 @@ function mock(mode="ok"){return async(url,req)=>{
  case "eth_chainId":result=mode==="wrongchain"&&b?"0x1":"0xaa36a7";break;
  case "eth_getBlockByNumber":{const n=q.params[0]==="finalized"?(b?9:10):Number(BigInt(q.params[0]));result={number:"0x"+n.toString(16),hash:H(mode==="diverge"&&b&&n===9?99:n),parentHash:H(Math.max(0,n-1)),transactions:n===8&&!(mode==="absenttx"&&b)?[hash]:[]};break;}
  case "eth_getCode":result=(mode==="wrongcode"&&b||mode==="historicalcode"&&q.params[1]==="0x8")?"0x6001":code;break;
- case "eth_getTransactionReceipt":result=mode==="missing"&&b?null:{transactionHash:hash,blockHash:H(8),blockNumber:"0x8",status:"0x1",from:a,to:contract,logs:[{address:mode==="eventaddress"&&b?a:contract,transactionHash:hash,blockHash:H(8),blockNumber:"0x8",logIndex:mode==="eventindex"&&b?"0x2":"0x1",topics:operation.topics,data:mode==="eventdata"&&b?"0xabcd":operation.data,removed:mode==="removed"&&b}]};break;
+ case "eth_getTransactionReceipt":result=mode==="missing"&&b?null:{transactionHash:hash,blockHash:H(8),blockNumber:"0x8",status:"0x1",transactionIndex:"0x0",from:a,to:contract,logs:[{address:mode==="eventaddress"&&b?a:contract,transactionHash:hash,blockHash:H(8),blockNumber:"0x8",transactionIndex:"0x0",logIndex:mode==="eventindex"&&b?"0x2":"0x1",topics:operation.topics,data:mode==="eventdata"&&b?"0xabcd":operation.data,removed:mode==="removed"&&b}]};break;
+ case "eth_getTransactionByHash":result={hash,blockHash:H(8),blockNumber:"0x8",transactionIndex:mode==="txindex"&&b?"0x1":"0x0",from:mode==="txsender"&&b?contract:a,to:contract};break;
  default:throw Error("Unexpected RPC "+q.method);
  }
  if(mode==="timeout"&&b)throw Error("Timeout");
@@ -26,14 +27,14 @@ function mock(mode="ok"){return async(url,req)=>{
 async function main(){
  const rows=[{_id:"1".padStart(24,"0"),walletAddress:a,walletProof:{address:a,verifiedAt:new Date()}},{_id:"2".padStart(24,"0"),walletAddress:a.toUpperCase()},{_id:"3".padStart(24,"0"),walletAddress:""}];
  assert.deepEqual(plan(rows).map(x=>x.status),["CONFLICT","CONFLICT","UNBOUND"]);
- assert.throws(()=>plan([rows[0],rows[0]]));assert.throws(()=>config({...env,NODE_ENV:"production"}));assert.throws(()=>config({...env,RENDER:"true"}));assert.throws(()=>config({...env,SEPOLIA_READ_RPC_B:env.SEPOLIA_READ_RPC_A}));assert.throws(()=>config({...env,SEPOLIA_READ_RPC_A:"http://127.0.0.1:8545"}));
+ assert.throws(()=>plan([rows[0],rows[0]]));assert.throws(()=>config({...env,NODE_ENV:"production"}));assert.throws(()=>config({...env,RENDER:"true"}));assert.throws(()=>config({...env,SEPOLIA_READ_RPC_B:env.SEPOLIA_READ_RPC_A}));assert.throws(()=>config({...env,SEPOLIA_READ_RPC_A:"http://127.0.0.1:8545"}));assert.throws(()=>config({...env,SEPOLIA_READ_RPC_B:"https://rpc-a.example.com./"}));
  assert.equal((await assess(hash,{env,transport:mock()})).status,"FINALIZED");
  assert.equal((await assess(hash,{env,transport:mock(),operation})).eventVerified,true);
- for(const mode of ["eventaddress","eventindex","eventdata","absenttx","removed"])await assert.rejects(assess(hash,{env,transport:mock(mode),operation}));
+ for(const mode of ["eventaddress","eventindex","eventdata","absenttx","removed","txindex","txsender"])await assert.rejects(assess(hash,{env,transport:mock(mode),operation}));
  await assert.rejects(assess(hash,{env,transport:mock(),operation:{...operation,from:contract}}));
  await assert.rejects(assess(hash,{env,transport:mock(),operation:{...operation,topics:[H(123),...operation.topics.slice(1)]}}));
  for(const mode of ["wrongchain","wrongcode","historicalcode","diverge","missing","timeout","oversize"])await assert.rejects(assess(hash,{env,transport:mock(mode)}));
- assert(calls.every(m=>["eth_chainId","eth_getBlockByNumber","eth_getCode","eth_getTransactionReceipt"].includes(m)));
+ assert(calls.every(m=>["eth_chainId","eth_getBlockByNumber","eth_getCode","eth_getTransactionReceipt","eth_getTransactionByHash"].includes(m)));
  console.log("PASS: synthetic wallet plan, read-only RPC allowlist, independent endpoint configuration, chain/code pins, provider disagreement and exact historical event provenance");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
