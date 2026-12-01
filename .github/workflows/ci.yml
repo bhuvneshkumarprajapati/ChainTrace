@@ -14,13 +14,18 @@ jobs:
   backend-tests:
     name: Backend Tests
     runs-on: ubuntu-latest
+    outputs:
+      tested_sha: ${{ steps.checkout_identity.outputs.tested_sha }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify exact candidate checkout
+        id: checkout_identity
+        run: node scripts/required-ci-gate.cjs checkout
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -29,9 +34,16 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
 
+      - name: Verify official patched ws registry metadata and archive integrity
+        run: node scripts/verify-patched-ws.cjs registry
       - name: Install backend dependencies
         run: npm ci
         working-directory: server
+
+      - name: Verify Ethers resolves patched ws
+        run: |
+          node scripts/verify-patched-ws.cjs installed server
+          npm --prefix server ls ws --all
 
       - name: Assess backend npm dependencies and proposed Docker lock alignment
         run: node scripts/release-dependency-audit.cjs server --gate
@@ -42,13 +54,18 @@ jobs:
   frontend-build:
     name: Frontend Production Build
     runs-on: ubuntu-latest
+    outputs:
+      tested_sha: ${{ steps.checkout_identity.outputs.tested_sha }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify exact candidate checkout
+        id: checkout_identity
+        run: node scripts/required-ci-gate.cjs checkout
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -69,13 +86,18 @@ jobs:
   blockchain-tests:
     name: Blockchain Contract Tests
     runs-on: ubuntu-latest
+    outputs:
+      tested_sha: ${{ steps.checkout_identity.outputs.tested_sha }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify exact candidate checkout
+        id: checkout_identity
+        run: node scripts/required-ci-gate.cjs checkout
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -109,6 +131,10 @@ jobs:
         run: npm ci
         working-directory: blockchain
 
+      - name: Verify Ethers and Hardhat resolve patched ws
+        run: |
+          node scripts/verify-patched-ws.cjs installed blockchain
+          npm --prefix blockchain ls ws --all
       - name: Run Hardhat tests
         run: npm test
         working-directory: blockchain
@@ -119,13 +145,18 @@ jobs:
   migration-integration:
     name: Isolated Wallet Migration Integration
     runs-on: ubuntu-latest
+    outputs:
+      tested_sha: ${{ steps.checkout_identity.outputs.tested_sha }}
     timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify exact candidate checkout
+        id: checkout_identity
+        run: node scripts/required-ci-gate.cjs checkout
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -145,12 +176,17 @@ jobs:
   signed-operations-integration:
     name: Isolated User-Signed Operations Integration
     runs-on: ubuntu-latest
+    outputs:
+      tested_sha: ${{ steps.checkout_identity.outputs.tested_sha }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify exact candidate checkout
+        id: checkout_identity
+        run: node scripts/required-ci-gate.cjs checkout
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -166,12 +202,17 @@ jobs:
   security-hardening-integration:
     name: Isolated Security Hardening Integration
     runs-on: ubuntu-latest
+    outputs:
+      tested_sha: ${{ steps.checkout_identity.outputs.tested_sha }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify exact candidate checkout
+        id: checkout_identity
+        run: node scripts/required-ci-gate.cjs checkout
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -187,12 +228,17 @@ jobs:
   staging-rehearsal:
     name: Isolated Staging and Rollback Rehearsal
     runs-on: ubuntu-latest
+    outputs:
+      tested_sha: ${{ steps.checkout_identity.outputs.tested_sha }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify exact candidate checkout
+        id: checkout_identity
+        run: node scripts/required-ci-gate.cjs checkout
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -208,12 +254,17 @@ jobs:
   preproduction-validation:
     name: Isolated Backup Restore and Readiness Validation
     runs-on: ubuntu-latest
+    outputs:
+      tested_sha: ${{ steps.checkout_identity.outputs.tested_sha }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify exact candidate checkout
+        id: checkout_identity
+        run: node scripts/required-ci-gate.cjs checkout
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -227,16 +278,21 @@ jobs:
         working-directory: blockchain
       - run: bash scripts/run-preproduction-validation.sh
         env:
-          CHAINTRACE_EXPECTED_CHECKOUT: ${{ github.event.pull_request.head.sha || github.sha }}
+          CHAINTRACE_EXPECTED_CHECKOUT: ${{ github.sha }}
   pilot-integration:
     name: Isolated Controlled Pilot Integration
     runs-on: ubuntu-latest
+    outputs:
+      tested_sha: ${{ steps.checkout_identity.outputs.tested_sha }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify exact candidate checkout
+        id: checkout_identity
+        run: node scripts/required-ci-gate.cjs checkout
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -250,21 +306,26 @@ jobs:
         working-directory: blockchain
       - run: bash scripts/test-wallet-migration-integration.sh pilot
         env:
-          CHAINTRACE_EXPECTED_CHECKOUT: ${{ github.event.pull_request.head.sha || github.sha }}
+          CHAINTRACE_EXPECTED_CHECKOUT: ${{ github.sha }}
       - run: bash scripts/test-wallet-migration-integration.sh cutover
         env:
-          CHAINTRACE_EXPECTED_CHECKOUT: ${{ github.event.pull_request.head.sha || github.sha }}
+          CHAINTRACE_EXPECTED_CHECKOUT: ${{ github.sha }}
   docker-build:
     name: Docker Image Validation
     runs-on: ubuntu-latest
+    outputs:
+      tested_sha: ${{ steps.checkout_identity.outputs.tested_sha }}
     needs: [backend-tests, frontend-build, blockchain-tests, migration-integration, signed-operations-integration, security-hardening-integration, staging-rehearsal, preproduction-validation, pilot-integration]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify exact candidate checkout
+        id: checkout_identity
+        run: node scripts/required-ci-gate.cjs checkout
 
       - name: Create CI-only environment file
         shell: bash
@@ -278,6 +339,20 @@ jobs:
       - name: Build backend image
         run: docker build -t chaintrace-backend:ci ./server
 
+      - name: Verify patched Alpine OpenSSL packages in isolated backend image
+        run: |
+          docker run --rm --network none --entrypoint sh chaintrace-backend:ci -ec '
+            for p in libcrypto3 libssl3; do
+              v=$(awk -v pkg="$p" '"'"'BEGIN{RS="";FS="\n"} {n="";v="";for(i=1;i<=NF;i++){if($i ~ /^P:/)n=substr($i,3);if($i ~ /^V:/)v=substr($i,3)}if(n==pkg){print v;count++}} END{if(count!=1)exit 1}'"'"' /lib/apk/db/installed)
+              printf "%s\n" "$v" | grep -Eq "^[0-9]+[.][0-9]+[.][0-9]+-r[0-9]+$"
+              cmp=$(apk version -t "$v" 3.5.9-r2)
+              case "$cmp" in "="|">") ;; *) exit 1;; esac
+              printf "ALPINE_OPENSSL_VERIFIED %s %s\n" "$p" "$v"
+            done'
+      - name: Verify patched ws in backend runtime image (no network or application startup)
+        run: |
+          docker run --rm --network none --entrypoint node chaintrace-backend:ci -e 'const assert=require("node:assert/strict"),{createRequire}=require("node:module"); const r=createRequire(require.resolve("ethers")); assert.equal(r("ws/package.json").version,"8.23.1"); console.log("WS_DOCKER_RUNTIME_VERIFIED 8.23.1");'
+
       - name: Build development frontend image
         run: docker build -t chaintrace-frontend-dev:ci .
 
@@ -287,14 +362,19 @@ jobs:
   image-security-scan:
     name: Docker Image Security Scan
     runs-on: ubuntu-latest
+    outputs:
+      tested_sha: ${{ steps.checkout_identity.outputs.tested_sha }}
     needs: [docker-build]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify exact candidate checkout
+        id: checkout_identity
+        run: node scripts/required-ci-gate.cjs checkout
 
       - name: Build backend image for scanning
         run: docker build -t chaintrace-backend:scan ./server
@@ -309,4 +389,23 @@ jobs:
           vuln-type: os,library
           severity: CRITICAL,HIGH
 
-
+  required-ci-gate:
+    name: ChainTrace Required CI Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: ${{ always() }}
+    needs: [backend-tests, frontend-build, blockchain-tests, migration-integration, signed-operations-integration, security-hardening-integration, staging-rehearsal, preproduction-validation, pilot-integration, docker-build, image-security-scan]
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify merge candidate identity
+        run: node scripts/required-ci-gate.cjs checkout
+      - name: Run fail-closed gate regressions
+        run: node --test scripts/required-ci-gate.test.cjs
+      - name: Require every mandatory job to succeed on this candidate
+        env:
+          CHAINTRACE_CI_NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/required-ci-gate.cjs aggregate
