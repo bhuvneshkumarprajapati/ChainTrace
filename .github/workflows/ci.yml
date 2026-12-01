@@ -117,12 +117,13 @@ jobs:
         run: npm ci
         working-directory: blockchain
 
-      - name: Assess blockchain tooling dependencies
-        run: node scripts/release-dependency-audit.cjs blockchain --gate
-
       - name: Run Hardhat tests
         run: npm test
         working-directory: blockchain
+
+      - name: Assess blockchain tooling dependencies
+        if: always()
+        run: node scripts/release-dependency-audit.cjs blockchain --gate
   migration-integration:
     name: Isolated Wallet Migration Integration
     runs-on: ubuntu-latest
