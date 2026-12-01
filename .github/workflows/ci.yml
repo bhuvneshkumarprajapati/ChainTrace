@@ -113,7 +113,7 @@ jobs:
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
           cp blockchain/package.json blockchain/package-lock.json "$tmp/"
-          (cd "$tmp" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund)
+          (cd "$tmp" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund && (npm audit fix --package-lock-only --ignore-scripts --no-fund || test "$?" = 1))
           node scripts/release-dependency-audit.cjs "$tmp" blockchain/package-lock.json
       - name: Install blockchain dependencies
         run: npm ci
