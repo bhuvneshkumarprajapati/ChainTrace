@@ -19,7 +19,7 @@ const permit=require("../src/services/cutoverPermit");
 const http=require("node:http");
 const {sha,ROLES}=require("../src/services/pilotExecutionPolicy");
 const {generateProductHash}=require("../src/services/productHashService");
-let proxy,disagree=false,browserFixture;
+let proxy,disagree=false,browserFixture,browserDetails;
 const actualBrowser=process.env.CHAINTRACE_DISPOSABLE_BROWSER==="1";
 if(actualBrowser&&(!cutover||process.env.CHAINTRACE_BROWSER_ISOLATION_REVIEWED!=="1"))throw Error("Browser cutover fixture denied");
 const RPC = "http://127.0.0.1:18545/";
@@ -137,7 +137,7 @@ async function main(){
   const haltHash=await browserFixture.halt(halted.transaction,{contract:address,genesisHash,runtimeCode:await provider.getCode(address),operator:lower(operatorWallet.address)});
   const receipt=await provider.waitForTransaction(haltHash,1,30000);assert.equal(receipt.status,1);const haltTx=await provider.getTransaction(haltHash);assert.equal(lower(haltTx.from),lower(operatorWallet.address));assert.equal(lower(haltTx.to),address);assert.equal(haltTx.data,permit.iface.encodeFunctionData("halt"));assert.equal(await contract.halted(),true);
   await api("/prepare",regC,token,423);assert.equal((await state.findOne({_id:"pilot"})).state,"HALTED");
-  console.log("CUTOVER_BROWSER_OBSERVATION "+JSON.stringify({source:"ACTUAL_METAMASK",commit,fixtureOnly:true,extensionVersion:browserFixture.version,extensionTreeSha256:process.env.CHAINTRACE_EXTENSION_TREE_SHA256,checks:{concealment:"PASS",rejection:"PASS",registration:"PASS",restartRecovery:"PASS",walletHalt:"PASS",postHaltDenial:"PASS",networkIsolation:"UNVERIFIED",extensionProvenance:"UNVERIFIED"},registrationHash:txHash,haltHash,productionExecutionAuthorized:false,result:"BLOCKED"}));return;
+  browserDetails={fixtureOnly:true,chainId:31337,extensionVersion:browserFixture.version,extensionTreeSha256:process.env.CHAINTRACE_EXTENSION_TREE_SHA256,playwrightTreeSha256:process.env.CHAINTRACE_PLAYWRIGHT_TREE_SHA256,chromiumSha256:process.env.CHAINTRACE_CHROMIUM_SHA256,isolationEvidenceSha256:process.env.CHAINTRACE_ISOLATION_EVIDENCE_SHA256,registrationHash:txHash,haltHash};return;
  }
  const race=await Promise.all([api("/prepare",reg,token,null),api("/prepare",regB,token2,null,prefix,true)]);assert.deepEqual(race.map(x=>x.status).sort((a,b)=>a-b),[200,409],JSON.stringify(race));
  const index=race[0].status===200?0:1,winner=[{token,wallet:source},{token:token2,wallet:other}][index],prepared=race[index],intentId=prepared.intent.id;
@@ -172,4 +172,8 @@ async function main(){
  assert.equal(await provider.send("evm_revert",[snapshot]),true);await api("/"+intentId+"/submit",{transactionHash:tx.hash},winner.token,409);assert.equal((await state.findOne({_id:"pilot"})).state,"HALTED");assert.equal(await Product.countDocuments(),1);assert.equal(await Reservation.countDocuments({kind:"TRANSACTION"}),2);
  await stop(true);console.log("PASS: two API processes, immutable expiry, halt race, post-halt quarantine, durable mined observation before halt, disposable signed pilot, exact account/product/hash scope, legacy exclusion, global concurrent reservation, restart and lost-hash recovery after halt, idempotence and RPC disagreement latch; no production activation");
 }
-main().catch(err=>{console.error(err.message);console.error(logs);process.exitCode=1;}).finally(async()=>{try{await browserFixture?.close();}finally{await stop(true);await stop();await mongoose.disconnect();provider.destroy();}if(proxy){proxy.closeAllConnections();await new Promise(ok=>proxy.close(ok));}});
+main().catch(err=>{console.error(err.message);console.error(logs);process.exitCode=1;}).then(async()=>{
+ let cleanupError=false;for(const action of [()=>browserFixture?.close(),()=>stop(true),()=>stop(),()=>mongoose.disconnect(),()=>provider.destroy(),()=>{if(proxy){proxy.closeAllConnections();return new Promise((ok,fail)=>proxy.close(err=>err?fail(err):ok()));}}]){try{await action();}catch{cleanupError=true;}}
+ if(cleanupError)process.exitCode=1;
+ if(actualBrowser&&browserDetails&&!process.exitCode){const {observation}=require("../src/services/operationalEvidence");const report=observation("cutoverBrowser",process.env.CHAINTRACE_EVIDENCE_COMMIT,{extension_provenance:"UNVERIFIED",network_isolation:"UNVERIFIED",tooling_provenance:"UNVERIFIED",concealment:"PASS",rejection:"PASS",registration:"PASS",restart_recovery:"PASS",wallet_halt:"PASS",post_halt_denial:"PASS",cleanup:"PASS"},{details:{...browserDetails,cleanupCompleted:true}});require("../scripts/evidence-files").write(process.env.CHAINTRACE_BROWSER_REPORT,report);}
+}).catch(()=>{console.error("Fixture cleanup or report failed");process.exitCode=1;});
