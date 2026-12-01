@@ -7,7 +7,7 @@ const Notification = require("../models/Notification");
 const {
   transferProductOnBlockchain,
   getProductHistoryOnBlockchain,
-  getWalletForAddress,
+  assertLegacyWalletAvailable,
 } = require("../services/blockchainService");
 
 // ======================================================
@@ -364,7 +364,7 @@ const transferProduct = async (req, res) => {
     // Fail before broadcasting a transaction when the signer is not configured.
     // Never substitute the manufacturer's key for another owner's wallet.
     try {
-      getWalletForAddress(senderWalletAddress);
+      assertLegacyWalletAvailable(senderWalletAddress);
     } catch (signerError) {
       if (String(signerError.message).startsWith("No private key configured for wallet address:")) {
         return res.status(503).json({

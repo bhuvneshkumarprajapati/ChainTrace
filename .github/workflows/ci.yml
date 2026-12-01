@@ -94,6 +94,27 @@ jobs:
       - name: Run Hardhat tests
         run: npm test
         working-directory: blockchain
+      - name: Check out current production smoke checker (read-only)
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.sha == 'e63903338114b9fd0d91e283cbb466a46e83fb17'
+        uses: actions/checkout@v4
+        with:
+          ref: e63903338114b9fd0d91e283cbb466a46e83fb17
+          path: production-smoke-checkout
+          persist-credentials: false
+      - name: Observe current production public GET endpoints
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.sha == 'e63903338114b9fd0d91e283cbb466a46e83fb17'
+        shell: bash
+        run: |
+          cd production-smoke-checkout
+          test "$(git rev-parse HEAD)" = e63903338114b9fd0d91e283cbb466a46e83fb17
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          set +e
+          env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test node server/scripts/run-production-smoke.js e63903338114b9fd0d91e283cbb466a46e83fb17 "$tmp/smoke.raw.json"
+          rc=$?
+          set -e
+          if test -f "$tmp/smoke.raw.json"; then printf "PRODUCTION_SMOKE_OBSERVATION "; cat "$tmp/smoke.raw.json"; echo; else echo "PRODUCTION_SMOKE_BLOCKED_NO_REPORT"; fi
+          echo "PRODUCTION_SMOKE_EXIT=$rc; external deployment binding still required"
   migration-integration:
     name: Isolated Wallet Migration Integration
     runs-on: ubuntu-latest
