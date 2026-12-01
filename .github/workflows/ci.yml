@@ -60,6 +60,8 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Generate compatible frontend remediation candidate
+        run: node scripts/release-dependency-candidate.cjs .
       - name: Assess frontend npm dependencies
         run: node scripts/release-dependency-audit.cjs . --gate
 
@@ -84,16 +86,6 @@ jobs:
           cache: npm
           cache-dependency-path: blockchain/package-lock.json
 
-      - name: Install blockchain dependencies
-        run: npm ci
-        working-directory: blockchain
-
-      - name: Assess blockchain tooling dependencies
-        run: node scripts/release-dependency-audit.cjs blockchain --gate
-
-      - name: Run Hardhat tests
-        run: npm test
-        working-directory: blockchain
       - name: Check out current production smoke checker (read-only)
         if: github.event_name == 'pull_request' && github.event.pull_request.base.sha == 'e63903338114b9fd0d91e283cbb466a46e83fb17'
         uses: actions/checkout@v4
@@ -115,6 +107,24 @@ jobs:
           set -e
           if test -f "$tmp/smoke.raw.json"; then printf "PRODUCTION_SMOKE_OBSERVATION "; cat "$tmp/smoke.raw.json"; echo; else echo "PRODUCTION_SMOKE_BLOCKED_NO_REPORT"; fi
           echo "PRODUCTION_SMOKE_EXIT=$rc; external deployment binding still required"
+      - name: Resolve candidate blockchain overrides with npm
+        shell: bash
+        run: |
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          cp blockchain/package.json blockchain/package-lock.json "$tmp/"
+          (cd "$tmp" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund)
+          node scripts/release-dependency-audit.cjs "$tmp" blockchain/package-lock.json
+      - name: Install blockchain dependencies
+        run: npm ci
+        working-directory: blockchain
+
+      - name: Assess blockchain tooling dependencies
+        run: node scripts/release-dependency-audit.cjs blockchain --gate
+
+      - name: Run Hardhat tests
+        run: npm test
+        working-directory: blockchain
   migration-integration:
     name: Isolated Wallet Migration Integration
     runs-on: ubuntu-latest
