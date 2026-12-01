@@ -23,9 +23,21 @@
     "forge-std": "github:foundry-rs/forge-std#v1.16.2",
     "hardhat": "^3.18.1",
     "mocha": "^12.0.3",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "glob": "14.0.6"
   },
   "dependencies": {
     "dotenv": "^18.0.9"
+  },
+  "overrides": {
+    "zod": "4.6.7",
+    "minimatch": "11.0.10",
+    "glob": "$glob",
+    "typechain": {
+      "glob": {
+        ".": "7.1.7",
+        "minimatch": "3.1.5"
+      }
+    }
   }
 }

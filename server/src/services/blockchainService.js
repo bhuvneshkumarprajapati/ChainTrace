@@ -1,5 +1,6 @@
 
 const { ethers } = require("ethers");
+const {assertLegacySigningAllowed}=require("./legacySignerPolicy");
 
 // ==========================================
 // Environment
@@ -17,14 +18,7 @@ if (!RPC_URL) {
 const CONTRACT_ADDRESS =
   process.env.BLOCKCHAIN_CONTRACT_ADDRESS;
 
-const PRIVATE_KEY =
-  process.env.BLOCKCHAIN_PRIVATE_KEY;
 
-if (!PRIVATE_KEY) {
-  throw new Error(
-    "BLOCKCHAIN_PRIVATE_KEY is missing"
-  );
-}
 
 // ==========================================
 // Provider
@@ -36,10 +30,7 @@ const provider =
 // Default Wallet
 // Account #0 = Manufacturer
 // ==========================================
-const wallet = new ethers.Wallet(
-  PRIVATE_KEY,
-  provider
-);
+function defaultWallet(){assertLegacySigningAllowed();const key=process.env.BLOCKCHAIN_PRIVATE_KEY;if(!key)throw Error("BLOCKCHAIN_PRIVATE_KEY is missing");return new ethers.Wallet(key,provider);}
 
 // ==========================================
 // Contract ABI
@@ -61,7 +52,7 @@ const contractABI = [
 // ==========================================
 // Get Contract
 // ==========================================
-function getContract(signer = wallet) {
+function contractWithRunner(signer = provider) {
   if (!CONTRACT_ADDRESS) {
     throw new Error(
       "BLOCKCHAIN_CONTRACT_ADDRESS is missing"
@@ -79,6 +70,7 @@ function getContract(signer = wallet) {
 // Get Wallet For User
 // ==========================================
 function getWalletForAddress(walletAddress) {
+  assertLegacySigningAllowed();
   const address = String(
     walletAddress || ""
   ).trim();
@@ -152,7 +144,8 @@ async function registerProductOnBlockchain(
     );
   }
 
-  const contract = getContract();
+  const wallet = defaultWallet();
+  const contract = contractWithRunner(wallet);
 
   console.log(
     "================================="
@@ -216,7 +209,7 @@ async function verifyProductOnBlockchain(
   const normalizedProductHash =
     String(productHash || "").trim();
 
-  const contract = getContract();
+  const contract = contractWithRunner();
 
   const result =
     await contract.verifyProduct(
@@ -249,7 +242,7 @@ async function getProductHistoryOnBlockchain(
     );
   }
 
-  const contract = getContract();
+  const contract = contractWithRunner();
 
   const exists =
     await contract.productExists(
@@ -386,7 +379,7 @@ async function transferProductOnBlockchain(
   // Connect Contract With Sender
   // ========================================
   const contract =
-    getContract(senderWallet);
+    contractWithRunner(senderWallet);
 
   // ========================================
   // Logs
@@ -476,13 +469,9 @@ async function transferProductOnBlockchain(
 // Export
 // ==========================================
 module.exports = {
-  provider,
-
-  wallet,
-
-  getContract,
-
-  getWalletForAddress,
+  // No signer, provider or mutable contract escapes the service.
+  getContract:()=>Object.freeze({productExists:id=>contractWithRunner().productExists(id)}),
+  assertLegacyWalletAvailable:address=>{getWalletForAddress(address);return true;},
 
   registerProductOnBlockchain,
 

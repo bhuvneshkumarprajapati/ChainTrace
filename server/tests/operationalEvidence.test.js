@@ -24,6 +24,11 @@ async function main(){
  assert.throws(()=>verifyBundle(artifacts,{...rawReports,browser:Buffer.from("{}")},reviews,commit,now));
  const forged={...reviews.smoke,deploymentBinding:{...reviews.smoke.deploymentBinding,after:{...reviews.smoke.deploymentBinding.after,renderCommit:"b".repeat(40)}}};assert.throws(()=>assemble("smoke",rawReports.smoke,forged,{commit,now}));
  assert.throws(()=>assemble("smoke",rawReports.smoke,review(rawReports.smoke),{commit,now}));
+ for(const [id,patch] of [["smoke",{health_200:{httpStatus:503}}],["smoke",{startedAt:new Date(now-2000).toISOString()}],["wallet",{approvalExpiresAt:new Date(now-1).toISOString()}],["wallet",{pendingOperations:1}],["wallet",{eligible:1}],["wallet",{approvalExpiresAt:undefined}]]){
+  const original=JSON.parse(rawReports[id]);const changed=bytes({...original,details:{...original.details,...patch}});
+  const modified={...reviews[id],rawSha256:sha(changed)};
+  assert.throws(()=>assemble(id,changed,modified,{commit,now}));
+ }
  const m=manifest(artifacts,commit,now);assert.equal(m.commit,commit);assert.equal(Date.parse(m.expiresAt),now-1000+7*86400000);
  assert.throws(()=>manifest(artifacts,"b".repeat(40),now));assert.throws(()=>manifest(artifacts,commit,now+8*86400000));
  console.log("PASS: mocked fixed GET-only smoke checks, strict disabled responses, bounded response, simulation and missing/failed observation refusal, evidence digest and manifest expiry");
