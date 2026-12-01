@@ -7,7 +7,7 @@ const projects=["server","blockchain"];
 function checkLock(project){
  const dir=path.join(root,project),pkg=JSON.parse(fs.readFileSync(path.join(dir,"package.json"))),lock=JSON.parse(fs.readFileSync(path.join(dir,"package-lock.json")));
  assert.equal(pkg.overrides.ws,version);
- const ws=Object.entries(lock.packages).filter(([k])=>/(^|\\/)node_modules\\/ws$/.test(k));
+ const ws=Object.entries(lock.packages).filter(([k])=>k==="node_modules/ws"||k.endsWith("/node_modules/ws"));
  assert(ws.length>0);
  for(const [,v] of ws){assert.equal(v.version,version);assert.equal(v.resolved,tarball);assert.equal(v.integrity,integrity);}
 }
@@ -19,7 +19,7 @@ function registry(){
   const meta=npm(["view","ws@"+version],dir);
   assert.equal(meta.name,"ws");assert.equal(meta.version,version);
   assert.equal(meta.dist.tarball,tarball);assert.equal(meta.dist.integrity,integrity);
-  assert.equal(String(meta.repository?.url).replace(/^git\\+/,"").replace(/\\.git$/,""),"https://github.com/websockets/ws");
+  assert.equal(String(meta.repository?.url).replace(/^git[+]/,"").replace(/[.]git$/,""),"https://github.com/websockets/ws");
   if(meta.gitHead!==undefined)assert.equal(meta.gitHead,gitHead);
   const packed=npm(["pack","ws@"+version,"--ignore-scripts","--pack-destination",dir],dir);
   assert.equal(packed.length,1);assert.equal(packed[0].filename,"ws-"+version+".tgz");assert.equal(packed[0].integrity,integrity);
@@ -30,9 +30,9 @@ function registry(){
 }
 function installed(project){
  assert(projects.includes(project));checkLock(project);
- const req=createRequire(path.join(root,project,"package.json"));
+
  for(const consumer of project==="server"?["ethers"]:["ethers","hardhat"]){
-  const consumerReq=createRequire(req.resolve(consumer));
+  const consumerReq=createRequire(path.join(root,project,"node_modules",consumer,"package.json"));
   assert.equal(consumerReq("ws/package.json").version,version);
   assert.equal(typeof consumerReq("ws").WebSocket,"function");
   console.log("WS_INSTALLED_VERIFIED "+JSON.stringify({project,consumer,version}));
