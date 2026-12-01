@@ -119,6 +119,7 @@ async function checkHistory(i,chain,session){
 router.get("/active",run(async(req)=>{if(req.fixture.pilot)await pilot.status(req.fixture,req.user);return {intents:(await Intent.find({actor:req.user._id,state:{$ne:"COMPLETED"}}).sort({createdAt:-1}).limit(20).lean()).map(view)};}));
 router.get("/:id",run(async(req,chain)=>({intent:view(await load(req,chain))})));
 router.post("/prepare",run(async(req,chain)=>{
+ if(req.fixture.cutover&&await chain.halted()){await pilot.halt(req.fixture,"ON_CHAIN_HALT");throw fail("Pilot halted",423);}
  const body=req.body||{},kind=body.kind;
  if(req.fixture.pilot&&kind!=="REGISTER_PRODUCT")throw fail("Pilot registration only",403);
  if(!["REGISTER_PRODUCT","TRANSFER_PRODUCT"].includes(kind))throw fail("Invalid operation kind",400);
@@ -182,7 +183,7 @@ router.post("/:id/resume",run(async(req,chain)=>{
  return {intent:view({...i,signingExpiresAt}),transaction:req.fixture.cutover?null:unsigned(i)};
 }));
 router.post("/:id/sign-check",run(async(req,chain)=>{
- if(!req.fixture.pilot)throw fail("Pilot disabled",403);const i=await load(req,chain);if(i.state!=="PREPARED"||!(new Date(i.signingExpiresAt).getTime()>Date.now()))throw fail("Signing expired",423);await locks(i);await accounts(i);const b=await chain.checkBefore(i);if(b.nonce!==i.nonce||!await chain.originalBlock(i))throw fail("Original transaction unavailable");
+ if(!req.fixture.pilot)throw fail("Pilot disabled",403);if(req.fixture.cutover&&await chain.halted()){await pilot.halt(req.fixture,"ON_CHAIN_HALT");throw fail("Pilot halted",423);}const i=await load(req,chain);if(i.state!=="PREPARED"||!(new Date(i.signingExpiresAt).getTime()>Date.now()))throw fail("Signing expired",423);await locks(i);await accounts(i);const b=await chain.checkBefore(i);if(b.nonce!==i.nonce||!await chain.originalBlock(i))throw fail("Original transaction unavailable");
  await atomic(async session=>{await pilot.touch(req.fixture,i,session,"sign");await locks(i,session);await accounts(i,session);await cas(i,{pilotSignIssuedAt:i.pilotSignIssuedAt},session);});return {intent:{...view(i),...(req.fixture.cutover?{cutoverPermit:i.cutoverPermit}:{})},transaction:unsigned(i)};
 }));
 async function reconcile(req,chain,recover=false){
