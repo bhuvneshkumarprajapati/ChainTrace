@@ -5,7 +5,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, feat/post-merge-evidence-recheck]
+    branches: [main, feat/post-merge-evidence-recheck, feat/final-production-readiness-preflight]
 
 permissions:
   contents: read
@@ -39,6 +39,8 @@ jobs:
         run: |
           node --check server/tests/helpers/cutoverBrowserFixture.js
           node --check server/tests/pilotExecution.integration.test.js
+          node --check server/tests/backupRestore.integration.test.js
+          node --check server/scripts/finalize-rollback-fixture.js
           bash -n scripts/test-wallet-migration-integration.sh
           bash -n scripts/run-staging-rehearsal.sh
       - name: Run backend tests

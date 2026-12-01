@@ -108,7 +108,37 @@ elif [[ "${1:-}" == pilot || "${1:-}" == cutover ]]; then
   cutover=0; [[ "${1:-}" != cutover ]] || cutover=1
   env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_CUTOVER_FIXTURE="$cutover" CHAINTRACE_PILOT_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node "server/tests/$test_file"
 elif [[ "${1:-}" == backup ]]; then
-  env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_BACKUP_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" CHAINTRACE_RESTORE_CONTAINER="$restore_id" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node "server/tests/$test_file"
+  rc=0
+  # Record only the anonymous fixture volumes, never touch unrelated containers or volumes.
+  volumes="$(docker inspect --format '{{range .Mounts}}{{println .Name}}{{end}}' "$mongo_id" "$restore_id")"
+  [[ -n "$volumes" ]]
+  env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_BACKUP_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" CHAINTRACE_RESTORE_CONTAINER="$restore_id" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" CHAINTRACE_BACKUP_REPORT="$tmp/backup.raw.json" CHAINTRACE_ROLLBACK_REPORT="$tmp/rollback.raw.json" node "server/tests/$test_file" || rc=1
+  # All positive raw observations are withheld until both containers, volumes,
+  # the Hardhat process group, API/RPC sockets and private scratch are gone.
+  kill -- "-$hardhat_pid" 2>/dev/null || rc=1
+  wait "$hardhat_pid" 2>/dev/null || true
+  if kill -0 -- "-$hardhat_pid" 2>/dev/null; then rc=1; else hardhat_pid=""; fi
+  docker rm -f -v "$mongo_id" "$restore_id" >/dev/null || rc=1
+  remaining="$(docker ps -aq --filter "label=org.chaintrace.fixture=$fixture_nonce")" || rc=1
+  [[ -z "$remaining" ]] || rc=1
+  existing_volumes="$(docker volume ls -q)" || rc=1
+  for volume in $volumes; do
+    [[ "$volume" =~ ^[a-f0-9]{64}$ ]] || rc=1
+    if grep -Fxq "$volume" <<<"$existing_volumes"; then rc=1; fi
+  done
+  env -i PATH="$PATH" HOME="$HOME" node -e 'const net=require("node:net");(async()=>{for(const port of [27027,27028,18545,18546,15080,15081])await new Promise((ok,fail)=>{const s=net.createServer();s.once("error",fail);s.listen(port,"127.0.0.1",()=>s.close(ok));});})().catch(()=>process.exitCode=1)' || rc=1
+  reports=""
+  if [[ "$rc" == 0 ]]; then
+    reports="$(env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test node server/scripts/finalize-rollback-fixture.js "$fixture_commit" "$tmp/backup.raw.json" "$tmp/rollback.raw.json")" || rc=1
+  fi
+  rm -rf "$tmp" || rc=1
+  if [[ "$rc" == 0 && ! -e "$tmp" && -n "$reports" ]]; then
+    trap - EXIT
+    printf '%s\n' "$reports"
+  else
+    echo "ROLLBACK_FIXTURE_FAILURE commit=$fixture_commit execution_or_cleanup_failed"
+    exit 1
+  fi
 else
   env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 node "server/tests/$test_file"
 fi

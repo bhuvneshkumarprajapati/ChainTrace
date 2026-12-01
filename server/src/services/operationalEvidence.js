@@ -7,7 +7,7 @@ const exact=(o,k)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).len
 const commitValid=s=>typeof s==="string"&&SHA.test(s);
 function timestamp(s){if(typeof s!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(s))throw Error("Invalid timestamp");const n=Date.parse(s);if(!Number.isFinite(n)||new Date(n).toISOString()!==s)throw Error("Invalid timestamp");return n;}
 function offline(e=process.env){if(e.NODE_ENV!=="test"||e.RENDER||e.RENDER_SERVICE_ID||e.VERCEL||e.VERCEL_ENV||e.USER_SIGNED_OPERATIONS_ENABLED==="true"||e.WALLET_MIGRATION_EXECUTION_ENABLED==="true"||e.SECURITY_HARDENING_FIXTURE==="true")throw Error("Standalone offline operation only");}
-const MANUAL=Object.freeze({ci:[],browser:["reviewed_extension","network_isolation","wrong_network","account_network_change","replacement"],cutoverBrowser:["extension_provenance","network_isolation","tooling_provenance"],sepolia:["provider_independence"],wallet:["export_authorization","complete_inventory","ownership_history"],backup:[],rollback:["reorg_halt","rpc_outage","incident_runbook"],smoke:[],legacy:CHECKS.legacy});
+const MANUAL=Object.freeze({ci:[],browser:["reviewed_extension","network_isolation","wrong_network","account_network_change","replacement"],cutoverBrowser:["extension_provenance","network_isolation","tooling_provenance"],sepolia:["provider_independence"],wallet:["export_authorization","complete_inventory","ownership_history"],backup:[],rollback:["incident_runbook"],smoke:[],legacy:CHECKS.legacy});
 const sourceKinds=Object.freeze({ci:"AUTOMATED_CI",browser:"ACTUAL_METAMASK",cutoverBrowser:"ACTUAL_CUTOVER_METAMASK",sepolia:"LIVE_INDEPENDENT_RPC",wallet:"AUTHORIZED_OFFLINE_EXPORT",backup:"ACTUAL_DISPOSABLE_RESTORE",rollback:"ACTUAL_DISPOSABLE_REHEARSAL",smoke:"LIVE_READ_ONLY_HTTP",legacy:"MANUAL_SIGNING_RETIREMENT_PLAN"});
 function deploymentAttestation(rawSha256,deploymentBinding){return {scope:"CHAINTRACE_DEPLOYMENT_OBSERVATION_V1",rawSha256,deploymentBinding};}
 // Reports are observations, not signed approvals. Preserve failures and unknowns.
@@ -26,6 +26,7 @@ function assemble(id,rawBytes,review,{commit,now=Date.now()}){
   const d=raw.details;
   if(!exact(d,["fixtureOnly","chainId","cleanupCompleted","extensionVersion","extensionTreeSha256","playwrightTreeSha256","chromiumSha256","isolationEvidenceSha256","registrationHash","haltHash"])||d.fixtureOnly!==true||d.chainId!==31337||d.cleanupCompleted!==true||typeof d.extensionVersion!=="string"||!d.extensionVersion.length||d.extensionVersion.length>100||!["extensionTreeSha256","playwrightTreeSha256","chromiumSha256","isolationEvidenceSha256"].every(k=>DIGEST.test(d[k]||""))||!["registrationHash","haltHash"].every(k=>/^0x[a-f0-9]{64}$/.test(d[k]||"")&&!/^0x0{64}$/.test(d[k]))||d.registrationHash===d.haltHash)throw Error("Incomplete cutover browser evidence");
  }
+ if(id==="rollback")require("./rollbackEvidence").validateRollback(raw,true);
  if(id==="backup"&&(!raw.details||raw.details.fixtureOnly!==true||raw.details.distinctMongoInstances!==true||raw.details.productionRecoveryCertified!==false||!DIGEST.test(raw.details.archiveSha256||"")||!Number.isSafeInteger(raw.details.archiveBytes)||raw.details.archiveBytes<1))throw Error("Incomplete recovery evidence");
  if(id==="wallet"){
   const d=raw.details;
