@@ -1,4 +1,8 @@
-const {observation,assemble,sha,CHECKS,REQUIRED}=require("../src/services/operationalEvidence");
+const {generateKeyPairSync,sign}=require("node:crypto");
+const {observation,assemble,sha,CHECKS,REQUIRED,deploymentAttestation}=require("../src/services/operationalEvidence");
+const key=generateKeyPairSync("ed25519");
+process.env.CHAINTRACE_DEPLOYMENT_REVIEWER_SHA256=sha(key.publicKey.export({type:"spki",format:"der"}));
+function attest(r){return {...r,deploymentProvenance:{publicKey:key.publicKey.export({type:"spki",format:"pem"}),signature:sign(null,Buffer.from(JSON.stringify(deploymentAttestation(r.rawSha256,r.deploymentBinding),null,2)+"\n"),key.privateKey).toString("base64")}};}
 const bytes=o=>Buffer.from(JSON.stringify(o)),checks=id=>Object.fromEntries(CHECKS[id].map(k=>[k,"PASS"]));
 function details(id,now){const h="a".repeat(64),hash="0x"+h;return ({
  browser:{fixtureOnly:true,harnessCompleted:true,extensionVersion:"fixture",extensionTreeSha256:h},
@@ -9,6 +13,6 @@ function details(id,now){const h="a".repeat(64),hash="0x"+h;return ({
  smoke:{frontend_200:{httpStatus:200},health_200:{httpStatus:200},migration_403:{httpStatus:403},signed_capability_403:{httpStatus:403},signed_active_403:{httpStatus:403},startedAt:new Date(now-1000).toISOString(),finishedAt:new Date(now-500).toISOString(),commitBinding:"EXTERNAL_DEPLOYMENT_REVIEW_REQUIRED"}
  })[id]||{};}
 function raw(id,commit,now,overrides={}){return bytes(observation(id,commit,{...checks(id),...overrides},{now:now-1000,details:details(id,now)}));}
-function review(b,manualChecks={},commit,now,id){const r={rawSha256:sha(b),reference:"synthetic regression fixture only",manualChecks};if(id==="smoke"){const d={githubCommit:commit,renderCommit:commit,renderDeployId:"dep-fixture",renderStatus:"live",vercelCommit:commit,vercelDeploymentId:"dpl_fixture",vercelAliasDeploymentId:"dpl_fixture",vercelState:"READY",renderServiceId:"srv-dbeftqom7kps73dp36f0",vercelProjectId:"prj_Aqr9b4GVxos5x7BOClVSAxDccsG9",vercelAlias:"chain-trace-red.vercel.app",renderLiveAt:new Date(now-4000).toISOString(),vercelAliasUpdatedAt:new Date(now-4000).toISOString()};r.deploymentBinding={before:{...d,observedAt:new Date(now-3000).toISOString()},after:{...d,observedAt:new Date(now).toISOString()}};}return r;}
+function review(b,manualChecks={},commit,now,id){const r={rawSha256:sha(b),reference:"synthetic regression fixture only",manualChecks};if(id==="smoke"){const d={githubCommit:commit,renderCommit:commit,renderDeployId:"dep-fixture",renderStatus:"live",vercelCommit:commit,vercelDeploymentId:"dpl_fixture",vercelAliasDeploymentId:"dpl_fixture",vercelState:"READY",renderServiceId:"srv-dbeftqom7kps73dp36f0",vercelProjectId:"prj_Aqr9b4GVxos5x7BOClVSAxDccsG9",vercelAlias:"chain-trace-red.vercel.app",renderLiveAt:new Date(now-4000).toISOString(),vercelAliasUpdatedAt:new Date(now-4000).toISOString(),source:"AUTHENTICATED_PROVIDER_GET",githubResponseSha256:"a".repeat(64),renderResponseSha256:"b".repeat(64),vercelAliasResponseSha256:"c".repeat(64),vercelDeploymentResponseSha256:"d".repeat(64)};r.deploymentBinding={before:{...d,observedAt:new Date(now-3000).toISOString()},after:{...d,observedAt:new Date(now).toISOString()}};return attest(r);}return r;}
 function bundle(commit,now){const rawReports=Object.fromEntries(Object.keys(REQUIRED).map(id=>[id,raw(id,commit,now)])),reviews=Object.fromEntries(Object.keys(REQUIRED).map(id=>[id,review(rawReports[id],{},commit,now,id)])),artifacts=Object.fromEntries(Object.keys(REQUIRED).map(id=>[id,bytes(assemble(id,rawReports[id],reviews[id],{commit,now}))]));return {rawReports,reviews,artifacts};}
-module.exports={raw,review,bundle,checks,bytes};
+module.exports={raw,review,bundle,checks,bytes,attest};
