@@ -48,7 +48,7 @@ function sandbox(t){
  const root=path.join(temp,"repo"),dir=path.join(temp,"evidence"),home=path.join(temp,"home");
  for(const p of [root,dir,home])fs.mkdirSync(p,{mode:0o700});
  fs.chmodSync(dir,0o700);
- const paths=["scripts/preflight-final-readiness.js","scripts/evidence-files.js","src/services/readinessPreflight.js","src/services/operationalEvidence.js","src/services/activationReadiness.js"];
+ const paths=["scripts/preflight-final-readiness.js","scripts/evidence-files.js","src/services/readinessPreflight.js","src/services/operationalEvidence.js","src/services/activationReadiness.js","src/services/rollbackEvidence.js"];
  for(const file of paths){
   const dest=path.join(root,"server",file);
   fs.mkdirSync(path.dirname(dest),{recursive:true});fs.copyFileSync(path.join(__dirname,"..",file),dest);

@@ -20,7 +20,7 @@ The CLI refuses inherited GIT_* overrides and symlinked evidence directory paths
 | sepolia | Two genuinely independent reviewed read-only providers, exact historical transaction, canonical finality, code and event provenance. No transaction sending. |
 | wallet | Separately authorized offline minimal inventory, approved digest, fresh proof, zero conflicts and pending operations; no production export here. |
 | backup | Actual disposable restore into separate Mongo instance; compare checksums, documents and indexes. |
-| rollback | Disposable reorg/halt/RPC outage and reservation retention rehearsal; reviewed incident runbook. |
+| rollback | Actual disposable stale-ownership, reservation, loopback RPC outage, canonical reorg, durable halt across a fresh process and verified cleanup; independently reviewed incident runbook. |
 | smoke | Exact deployed main SHA bracketed with authenticated read-only Render/Vercel metadata and pinned independent deployment reviewer attestation; public GET only. |
 | legacy | Independently reviewed signer exclusion and ownership reconciliation plan; preserve keys. |
 

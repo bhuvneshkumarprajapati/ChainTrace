@@ -36,6 +36,25 @@ async function main(){
   const modified={...reviews[id],rawSha256:sha(changed)};
   assert.throws(()=>assemble(id,changed,modified,{commit,now}));
  }
+ // A raw machine observation must never self-approve the incident runbook.
+ const rollback=JSON.parse(rawReports.rollback);
+ assert.equal(rollback.result,"BLOCKED");
+ assert.throws(()=>assemble("rollback",rawReports.rollback,review(rawReports.rollback),{commit,now}));
+ for(const patch of [{cleanupCompleted:false},{restartRecovery:false},{rpcFailure:"TIMEOUT"},{checkpointNumber:0},{replacementBlockHash:rollback.details.originalBlockHash},{productionRecoveryCertified:true}]){
+  const changed=bytes({...rollback,details:{...rollback.details,...patch}});
+  assert.throws(()=>assemble("rollback",changed,review(changed,{incident_runbook:"PASS"}),{commit,now}));
+ }
+ for(const name of ["rpc_outage","reorg_halt","reservation_retention","stale_ownership"]){
+  const changed=bytes({...rollback,checks:{...rollback.checks,[name]:"NOT_RUN"}});
+  assert.throws(()=>assemble("rollback",changed,review(changed,{[name]:"PASS",incident_runbook:"PASS"}),{commit,now}));
+ }
+ const selfApproved=bytes({...rollback,checks:{...rollback.checks,incident_runbook:"PASS"},result:"PASS"});
+ assert.throws(()=>assemble("rollback",selfApproved,review(selfApproved),{commit,now}));
+ const {finalize}=require("../src/services/rollbackEvidence");
+ const unfinished={...rollback,details:{...rollback.details,cleanupCompleted:false}};
+ assert.equal(finalize(unfinished,commit).details.cleanupCompleted,true);
+ assert.throws(()=>finalize(rollback,commit));
+ assert.throws(()=>finalize(unfinished,"b".repeat(40)));
  const m=manifest(artifacts,commit,now);assert.equal(m.commit,commit);assert.equal(Date.parse(m.expiresAt),now-1000+7*86400000);
  assert.throws(()=>manifest(artifacts,"b".repeat(40),now));assert.throws(()=>manifest(artifacts,commit,now+8*86400000));
  console.log("PASS: mocked fixed GET-only smoke checks, strict disabled responses, bounded response, simulation and missing/failed observation refusal, evidence digest and manifest expiry");
