@@ -19,7 +19,9 @@ const permit=require("../src/services/cutoverPermit");
 const http=require("node:http");
 const {sha,ROLES}=require("../src/services/pilotExecutionPolicy");
 const {generateProductHash}=require("../src/services/productHashService");
-let proxy,disagree=false;
+let proxy,disagree=false,browserFixture;
+const actualBrowser=process.env.CHAINTRACE_DISPOSABLE_BROWSER==="1";
+if(actualBrowser&&(!cutover||process.env.CHAINTRACE_BROWSER_ISOLATION_REVIEWED!=="1"))throw Error("Browser cutover fixture denied");
 const RPC = "http://127.0.0.1:18545/";
 const DB = "mongodb://127.0.0.1:27027/chaintrace_migration_test_signedpilot" + (cutover?"cutover":"") + randomBytes(6).toString("hex") + "?directConnection=true&replicaSet=rs0";
 const BASE = "http://127.0.0.1:15080";
@@ -93,8 +95,9 @@ async function main(){
  proxy=http.createServer(async(req,res)=>{try{assert.equal(req.method,"POST");assert.equal(req.url,"/");let b="";for await(const chunk of req){b+=chunk;if(b.length>1048576)throw Error("oversized");}const raw=JSON.parse(b),items=Array.isArray(raw)?raw:[raw];assert(items.every(x=>methods.has(x.method)));const reply=await fetch(RPC,{method:"POST",headers:{"content-type":"application/json"},body:b,signal:AbortSignal.timeout(10000)});let output=await reply.json();if(disagree){for(const x of Array.isArray(output)?output:[output]){const method=items.find(y=>y.id===x.id)?.method;if(method==="eth_chainId")x.result="0x1";}}res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify(output));}catch{res.writeHead(503);res.end();}});
  await new Promise((ok,fail)=>{proxy.once("error",fail);proxy.listen(18546,"127.0.0.1",ok);});
  await mongoose.connect(DB);for(const m of [User,Product,Intent,Reservation,Audit,Event,Transaction])await m.createCollection();await User.init();await Product.init();await Transaction.init();await mongoose.connection.db.createCollection("pilotfixturestate");
- const source=Wallet.createRandom().connect(provider),other=Wallet.createRandom().connect(provider),outsider=Wallet.createRandom().connect(provider);
- const u=await seedUser(source,"MANUFACTURER","pilot-owner"),v=await seedUser(other,"MANUFACTURER","pilot-second"),w=await seedUser(outsider,"MANUFACTURER","outside"),operatorWallet=Wallet.createRandom().connect(provider),operator=await seedUser(operatorWallet,"ADMIN","operator");
+ if(actualBrowser)browserFixture=await require("./helpers/cutoverBrowserFixture").open(genesisHash);
+ const source=actualBrowser?{address:browserFixture.source}:Wallet.createRandom().connect(provider),other=Wallet.createRandom().connect(provider),outsider=Wallet.createRandom().connect(provider);
+ const u=await seedUser(source,"MANUFACTURER","pilot-owner"),v=await seedUser(other,"MANUFACTURER","pilot-second"),w=await seedUser(outsider,"MANUFACTURER","outside"),operatorWallet=actualBrowser?{address:browserFixture.operator}:Wallet.createRandom().connect(provider),operator=await seedUser(operatorWallet,"ADMIN","operator");
  const reg={kind:"REGISTER_PRODUCT",productId:"PILOT-A",name:"Fixture",category:"Test",location:"Local",description:"Test item",password};
  const regB={...reg,productId:"PILOT-B"},regC={...reg,productId:"PILOT-C"};
  const commit=process.env.CHAINTRACE_EVIDENCE_COMMIT;const reviewerWallets=Array.from({length:3},()=>Wallet.createRandom());
@@ -111,10 +114,31 @@ async function main(){
  for(const role of ROLES){const k=generateKeyPairSync("ed25519");trust[role]=k.publicKey.export({format:"pem",type:"spki"});signatures[role]=sign(null,Buffer.from(raw),k.privateKey).toString("base64");fingerprints[role]=sha(k.publicKey.export({format:"der",type:"spki"}));}
  const state=mongoose.connection.db.collection("pilotfixturestate");await state.insertOne({_id:"pilot",plan:raw,trust,signatures,state:"READY",revision:0,activeIntent:null});
  env={...(cutover?{CHAINTRACE_CUTOVER_FIXTURE:"1"}:{}),PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:"test",PORT:"15080",JWT_SECRET:jwtSecret,MONGO_URI:DB,CHAINTRACE_DISPOSABLE_FIXTURE:"1",CHAINTRACE_PILOT_FIXTURE:"true",USER_SIGNED_OPERATIONS_ENABLED:"true",WALLET_MIGRATION_EXECUTION_ENABLED:"false",SIGNED_TEST_RPC:RPC,SIGNED_TEST_CONTRACT:address,SIGNED_TEST_CODE_HASH:codeHash,PILOT_SECOND_RPC:"http://127.0.0.1:18546/",PILOT_EXPECTED_COMMIT:commit,PILOT_PLAN_SHA256:sha(raw),PILOT_TRUST_SHA256:sha(JSON.stringify(fingerprints)),PILOT_GENESIS_HASH:genesisHash,PILOT_MONGO_PROCESS_ID:mongoProcessId,SEPOLIA_RPC_URL:RPC,BLOCKCHAIN_RPC_URL:RPC,BLOCKCHAIN_CONTRACT_ADDRESS:address,BLOCKCHAIN_PRIVATE_KEY:Wallet.createRandom().privateKey};
+ if(actualBrowser)env.FRONTEND_URL=browserFixture.origin;
  await start();await start(true);const token=await login(u),token2=await login(v),token3=await login(w),admin=await login(operator);
  const cap=await api("/capability",undefined,token);assert.equal(cap.pilot,true);assert.equal(cap.productionExecutionAuthorized,false);assert.deepEqual(cap.products,["PILOT-A","PILOT-C"]);if(cutover){assert.equal(cap.cutover,true);assert.equal(cap.releaseId,releaseId);}
  await api("/capability",undefined,token3,403);await api("/prepare",reg,token3,403);await api("/prepare",reg,token2,403);await api("/prepare",{...reg,name:"changed"},token,403);await api("/prepare",{...reg,productId:"OUTSIDE"},token,403);await api("/prepare",{...reg,kind:"TRANSFER_PRODUCT"},token,403);
  await api("/active",undefined,token,423,"/api/users/wallet/migration/execution");await api("/",{},token,423,"/api/products");await api("/transfer",{},token,423,"/api/supply-chain");await api("/pilot/halt",{password},token,403);
+ if(actualBrowser){
+  const prepared=await api("/prepare",reg,token);const intentId=prepared.intent.id;
+  assert.equal(prepared.transaction,null);assert.equal(prepared.intent.cutoverPermit,undefined);
+  const resumed=await api("/"+intentId+"/resume",{password},token);assert.equal(resumed.transaction,null);assert.equal(resumed.intent.cutoverPermit,undefined);
+  const review=()=>api("/"+intentId+"/sign-check",{},token);
+  const reviewed=await review();assert.equal(reviewed.intent.cutoverPermit.releaseId,releaseId);
+  const before=await provider.getTransactionCount(source.address,"latest");
+  await browserFixture.register(reviewed,cap,review,true);assert.equal(await provider.getTransactionCount(source.address,"latest"),before);assert.equal(await provider.getTransactionCount(source.address,"pending"),before);assert.equal(await Product.countDocuments(),0);
+  const txHash=await browserFixture.register(await review(),cap,review,false);
+  const mined=await provider.waitForTransaction(txHash,1,30000);assert.equal(mined.status,1);await provider.send("evm_mine",[]);
+  await stop();await start();assert.equal((await api("/"+intentId+"/recover",{},token)).intent.state,"COMPLETED");
+  assert.equal((await api("/"+intentId+"/submit",{transactionHash:txHash},token)).intent.state,"COMPLETED");
+  const row=await contract.products(require("ethers").id(reg.productId));assert.equal(lower(row.owner),lower(source.address));assert.equal(row.productHash,prepared.intent.productHash);assert.equal(await contract.usedNonce(reviewed.intent.cutoverPermit.nonce),true);
+  assert.equal(await Product.countDocuments(),1);assert.equal(await Event.countDocuments(),1);assert.equal(await Transaction.countDocuments(),1);
+  const halted=await api("/pilot/halt",{password},admin,200,prefix,true);assert.equal(halted.onChainHaltRequired,true);assert.equal(await contract.halted(),false);
+  const haltHash=await browserFixture.halt(halted.transaction,{contract:address,genesisHash,runtimeCode:await provider.getCode(address),operator:lower(operatorWallet.address)});
+  const receipt=await provider.waitForTransaction(haltHash,1,30000);assert.equal(receipt.status,1);const haltTx=await provider.getTransaction(haltHash);assert.equal(lower(haltTx.from),lower(operatorWallet.address));assert.equal(lower(haltTx.to),address);assert.equal(haltTx.data,permit.iface.encodeFunctionData("halt"));assert.equal(await contract.halted(),true);
+  await api("/prepare",regC,token,423);assert.equal((await state.findOne({_id:"pilot"})).state,"HALTED");
+  console.log("CUTOVER_BROWSER_OBSERVATION "+JSON.stringify({source:"ACTUAL_METAMASK",commit,fixtureOnly:true,extensionVersion:browserFixture.version,extensionTreeSha256:process.env.CHAINTRACE_EXTENSION_TREE_SHA256,checks:{concealment:"PASS",rejection:"PASS",registration:"PASS",restartRecovery:"PASS",walletHalt:"PASS",postHaltDenial:"PASS",networkIsolation:"UNVERIFIED",extensionProvenance:"UNVERIFIED"},registrationHash:txHash,haltHash,productionExecutionAuthorized:false,result:"BLOCKED"}));return;
+ }
  const race=await Promise.all([api("/prepare",reg,token,null),api("/prepare",regB,token2,null,prefix,true)]);assert.deepEqual(race.map(x=>x.status).sort((a,b)=>a-b),[200,409],JSON.stringify(race));
  const index=race[0].status===200?0:1,winner=[{token,wallet:source},{token:token2,wallet:other}][index],prepared=race[index],intentId=prepared.intent.id;
  assert.equal(await Intent.countDocuments(),1);assert.equal((await state.findOne({_id:"pilot"})).activeIntent,intentId);
@@ -148,4 +172,4 @@ async function main(){
  assert.equal(await provider.send("evm_revert",[snapshot]),true);await api("/"+intentId+"/submit",{transactionHash:tx.hash},winner.token,409);assert.equal((await state.findOne({_id:"pilot"})).state,"HALTED");assert.equal(await Product.countDocuments(),1);assert.equal(await Reservation.countDocuments({kind:"TRANSACTION"}),2);
  await stop(true);console.log("PASS: two API processes, immutable expiry, halt race, post-halt quarantine, durable mined observation before halt, disposable signed pilot, exact account/product/hash scope, legacy exclusion, global concurrent reservation, restart and lost-hash recovery after halt, idempotence and RPC disagreement latch; no production activation");
 }
-main().catch(err=>{console.error(err.message);console.error(logs);process.exitCode=1;}).finally(async()=>{await stop(true);await stop();await mongoose.disconnect();provider.destroy();if(proxy){proxy.closeAllConnections();await new Promise(ok=>proxy.close(ok));}});
+main().catch(err=>{console.error(err.message);console.error(logs);process.exitCode=1;}).finally(async()=>{try{await browserFixture?.close();}finally{await stop(true);await stop();await mongoose.disconnect();provider.destroy();}if(proxy){proxy.closeAllConnections();await new Promise(ok=>proxy.close(ok));}});
