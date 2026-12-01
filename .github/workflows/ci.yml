@@ -233,6 +233,11 @@ jobs:
         working-directory: server
       - run: npm ci
         working-directory: blockchain
+      - name: Run rollback evidence regression and full diagnostic preflight tests
+        run: |
+          node tests/operationalEvidence.test.js
+          node --test tests/readinessPreflight.test.js tests/readinessPreflightCli.test.js
+        working-directory: server
       - run: bash scripts/run-preproduction-validation.sh
         env:
           CHAINTRACE_EXPECTED_CHECKOUT: ${{ github.event.pull_request.head.sha || github.sha }}

@@ -9,3 +9,5 @@ Reports are private until inner cleanup and outer checks (Hardhat process group,
 ## Incident runbook review checklist (not an approval)
 
 Review monitoring/alerting and escalation owners; freeze new writes/permits, preserve reservations and signing keys; distinguish API halt from mined contract halt/expiry; verify canonical state with two independent providers; isolate affected data, retain raw hashes and checkpoints, compare backups and ownership without overwriting; assess reorg and outage impact, RTO/RPO and evidence freshness; explicitly require separate authorization before any production restore or restart. Document who reviewed, what was tested, exact commit, evidence digest and unresolved risks. Never mark incident_runbook PASS merely because CI passed.
+
+The runner directly executes the locked Hardhat CLI for this fixture. Cleanup checks the process group for live members (a terminated zombie has no sockets), retries port release within a bounded interval, and emits specific sanitized failure markers. Evidence regressions also run in the disposable validation job; the separate dependency audit gate is unchanged.

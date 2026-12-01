@@ -47,7 +47,13 @@ for i in $(seq 1 60); do
 done
 [[ "$ready" = 1 ]]
 (cd blockchain && env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test npx --no-install hardhat build)
-setsid env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test bash -c 'cd blockchain && exec npx --no-install hardhat node --hostname 127.0.0.1 --port 18545' >"$tmp/hardhat.log" 2>&1 &
+# Directly exec the locked Hardhat CLI for the backup fixture, avoiding an npm
+# wrapper and orphaned grandchildren when checking process-group cleanup.
+if [[ "${1:-}" == backup ]]; then
+  setsid env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test bash -c 'cd blockchain && exec node node_modules/hardhat/dist/src/cli.js node --hostname 127.0.0.1 --port 18545' >"$tmp/hardhat.log" 2>&1 &
+else
+  setsid env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test bash -c 'cd blockchain && exec npx --no-install hardhat node --hostname 127.0.0.1 --port 18545' >"$tmp/hardhat.log" 2>&1 &
+fi
 hardhat_pid=$!
 ready=0
 for i in $(seq 1 60); do
@@ -115,24 +121,40 @@ elif [[ "${1:-}" == backup ]]; then
   env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_BACKUP_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" CHAINTRACE_RESTORE_CONTAINER="$restore_id" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" CHAINTRACE_BACKUP_REPORT="$tmp/backup.raw.json" CHAINTRACE_ROLLBACK_REPORT="$tmp/rollback.raw.json" node "server/tests/$test_file" || rc=1
   # All positive raw observations are withheld until both containers, volumes,
   # the Hardhat process group, API/RPC sockets and private scratch are gone.
-  kill -- "-$hardhat_pid" 2>/dev/null || rc=1
+  if [[ "$rc" != 0 ]]; then echo "ROLLBACK_FIXTURE_TESTS_FAILED"; else echo "ROLLBACK_FIXTURE_TESTS_COMPLETED"; fi
+  kill -- "-$hardhat_pid" 2>/dev/null || { echo "ROLLBACK_CLEANUP_HARDHAT_SIGNAL_FAILED"; rc=1; }
   wait "$hardhat_pid" 2>/dev/null || true
-  if kill -0 -- "-$hardhat_pid" 2>/dev/null; then rc=1; else hardhat_pid=""; fi
-  docker rm -f -v "$mongo_id" "$restore_id" >/dev/null || rc=1
-  remaining="$(docker ps -aq --filter "label=org.chaintrace.fixture=$fixture_nonce")" || rc=1
-  [[ -z "$remaining" ]] || rc=1
-  existing_volumes="$(docker volume ls -q)" || rc=1
-  for volume in $volumes; do
-    [[ "$volume" =~ ^[a-f0-9]{64}$ ]] || rc=1
-    if grep -Fxq "$volume" <<<"$existing_volumes"; then rc=1; fi
+  # A zombie is already terminated and owns no listening sockets. Inspect process
+  # state, not kill -0 alone (which also returns success for a zombie).
+  group_clean=0
+  for attempt in $(seq 1 10); do
+    if processes="$(ps -eo pgid=,stat=)" && ! awk -v pg="$hardhat_pid" '$1==pg && $2 !~ /^Z/ {found=1} END{exit !found}' <<<"$processes"; then
+      group_clean=1; break
+    fi
+    sleep 1
   done
-  env -i PATH="$PATH" HOME="$HOME" node -e 'const net=require("node:net");(async()=>{for(const port of [27027,27028,18545,18546,15080,15081])await new Promise((ok,fail)=>{const s=net.createServer();s.once("error",fail);s.listen(port,"127.0.0.1",()=>s.close(ok));});})().catch(()=>process.exitCode=1)' || rc=1
+  if [[ "$group_clean" == 1 ]]; then hardhat_pid=""; echo "ROLLBACK_CLEANUP_HARDHAT_STOPPED"; else echo "ROLLBACK_CLEANUP_HARDHAT_GROUP_REMAINS"; rc=1; fi
+  docker rm -f -v "$mongo_id" "$restore_id" >/dev/null || { echo "ROLLBACK_CLEANUP_CONTAINER_REMOVE_FAILED"; rc=1; }
+  remaining="$(docker ps -aq --no-trunc --filter "label=org.chaintrace.fixture=$fixture_nonce")" || { echo "ROLLBACK_CLEANUP_CONTAINER_QUERY_FAILED"; rc=1; }
+  [[ -z "$remaining" ]] || { echo "ROLLBACK_CLEANUP_CONTAINER_REMAINS"; rc=1; }
+  existing_volumes="$(docker volume ls -q)" || { echo "ROLLBACK_CLEANUP_VOLUME_QUERY_FAILED"; rc=1; }
+  for volume in $volumes; do
+    [[ "$volume" =~ ^[a-f0-9]{64}$ ]] || { echo "ROLLBACK_CLEANUP_UNEXPECTED_VOLUME"; rc=1; }
+    if grep -Fxq "$volume" <<<"$existing_volumes"; then echo "ROLLBACK_CLEANUP_VOLUME_REMAINS"; rc=1; fi
+  done
+  ports_clean=0
+  for attempt in $(seq 1 10); do
+    if env -i PATH="$PATH" HOME="$HOME" node -e 'const net=require("node:net");(async()=>{for(const port of [27027,27028,18545,18546,15080,15081])await new Promise((ok,fail)=>{const s=net.createServer();s.once("error",()=>fail(Error("Fixture port still bound: "+port)));s.listen(port,"127.0.0.1",()=>s.close(ok));});})().catch(e=>{console.error(e.message);process.exitCode=1})'; then ports_clean=1; break; fi
+    sleep 1
+  done
+  if [[ "$ports_clean" == 1 ]]; then echo "ROLLBACK_CLEANUP_PORTS_RELEASED"; else echo "ROLLBACK_CLEANUP_PORTS_FAILED"; rc=1; fi
   reports=""
   if [[ "$rc" == 0 ]]; then
     reports="$(env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test node server/scripts/finalize-rollback-fixture.js "$fixture_commit" "$tmp/backup.raw.json" "$tmp/rollback.raw.json")" || rc=1
   fi
-  rm -rf "$tmp" || rc=1
+  rm -rf "$tmp" || { echo "ROLLBACK_CLEANUP_SCRATCH_FAILED"; rc=1; }
   if [[ "$rc" == 0 && ! -e "$tmp" && -n "$reports" ]]; then
+    echo "ROLLBACK_CLEANUP_VERIFIED"
     trap - EXIT
     printf '%s\n' "$reports"
   else

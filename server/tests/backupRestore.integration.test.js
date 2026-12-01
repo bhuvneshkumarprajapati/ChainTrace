@@ -148,7 +148,8 @@ async function main(){
  assert(oldBlock?.hash);assert.equal(await provider.send("evm_revert",[fork]),true);
  assert.equal(await provider.getTransactionReceipt(moved.hash),null);
  await provider.send("evm_increaseTime",[60]);
- while(await provider.getBlockNumber()<=resumed.number)await provider.send("evm_mine",[]);
+ for(let i=0;i<5&&await provider.getBlockNumber()<=resumed.number;i++)await provider.send("evm_mine",[]);
+ assert(await provider.getBlockNumber()>resumed.number);
  const replacement=await provider.getBlock(resumed.number);assert(replacement?.hash);assert.notEqual(replacement.hash,oldBlock.hash);
  const halted=await reconciliation.runBatch();assert.equal(halted.state,"REORG_DETECTED");assert.equal(halted.number,resumed.number);
  const durable=await mongoose.connection.db.collection("reconciliationcheckpoints").findOne({state:"REORG_DETECTED"});
@@ -165,6 +166,5 @@ async function main(){
  const report=observation("backup",process.env.CHAINTRACE_EVIDENCE_COMMIT,{actual_dump_restore:"PASS",checksum:"PASS",isolated_target:"PASS",documents_indexes:"PASS",source_unchanged:"PASS"},{details:{fixtureOnly:true,distinctMongoInstances:true,archiveSha256:digest,archiveBytes:archive.length,collectionCount:Object.keys(baseline).length,documentCount:Object.values(baseline).reduce((n,x)=>n+x.count,0),backupCapturedAt:new Date(backupCapturedAt).toISOString(),restoreAndChecksMs:restoredMs,totalRehearsalMs:elapsed,productionRecoveryCertified:false}});
  const rollback=observation("rollback",process.env.CHAINTRACE_EVIDENCE_COMMIT,{stale_ownership:"PASS",reservation_retention:"PASS",reorg_halt:"PASS",rpc_outage:"PASS",incident_runbook:"NOT_RUN"},{details:{fixtureOnly:true,distinctMongoInstances:true,productionRecoveryCertified:false,chainId:31337,restartRecovery:true,cleanupCompleted:false,rpcFailure:"ECONNREFUSED",checkpointNumber:resumed.number,originalBlockHash:oldBlock.hash,replacementBlockHash:replacement.hash}});
  return {report,rollback};
- console.log("PASS: actual separate-instance disposable backup/restore, source unchanged, retained intents and stale ownership detected; elapsed_ms="+elapsed);
 }
 main().finally(async()=>{try{await stopProxy();}finally{try{await mongoose.disconnect();}finally{provider.destroy();}}}).then(({report,rollback})=>{write(process.env.CHAINTRACE_BACKUP_REPORT,report);write(process.env.CHAINTRACE_ROLLBACK_REPORT,rollback);}).catch(e=>{console.error("Backup/rollback rehearsal failed:",e.message);process.exitCode=1;});
