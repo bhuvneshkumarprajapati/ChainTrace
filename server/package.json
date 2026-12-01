@@ -28,6 +28,7 @@
   },
   "overrides": {
     "body-parser": "2.4.0",
-    "minimatch": "11.0.10"
+    "minimatch": "11.0.10",
+    "ws": "8.23.1"
   }
 }
