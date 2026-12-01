@@ -9,8 +9,11 @@ fixture_commit="$(git rev-parse HEAD)"
 if [[ -n "${CHAINTRACE_EXPECTED_CHECKOUT:-}" ]]; then
   [[ "$fixture_commit" == "$CHAINTRACE_EXPECTED_CHECKOUT" ]] || { echo "Evidence checkout mismatch"; exit 1; }
 fi
-if [[ "${1:-}" == browser ]]; then
+if [[ "${1:-}" == browser || "${1:-}" == browser-cutover ]]; then
   [[ "$#" == 4 && "${CHAINTRACE_DISPOSABLE_BROWSER:-}" == 1 && "${CHAINTRACE_BROWSER_ISOLATION_REVIEWED:-}" == 1 && "${CHAINTRACE_EXTENSION_TREE_SHA256:-}" =~ ^[a-f0-9]{64}$ ]] || { echo "Browser preflight refused"; exit 1; }
+fi
+if [[ "${1:-}" == browser-cutover ]]; then
+  [[ "$fixture_commit" == "${CHAINTRACE_EXPECTED_CHECKOUT:-}" && "${CHAINTRACE_PLAYWRIGHT_TREE_SHA256:-}" =~ ^[a-f0-9]{64}$ && "${CHAINTRACE_CHROMIUM_SHA256:-}" =~ ^[a-f0-9]{64}$ && "${CHAINTRACE_ISOLATION_EVIDENCE_SHA256:-}" =~ ^[a-f0-9]{64}$ && -d "${CHAINTRACE_PLAYWRIGHT_ROOT:-}" && -d "${CHAINTRACE_CHROMIUM_ROOT:-}" && -x "${CHAINTRACE_CHROMIUM_EXECUTABLE:-}" && -f "${CHAINTRACE_ISOLATION_EVIDENCE_FILE:-}" ]] || { echo "Reviewed browser tooling and isolation evidence required"; exit 1; }
 fi
 for file in .env server/.env blockchain/.env; do
   [[ ! -e "$file" && ! -L "$file" ]] || { echo "Use a clean disposable checkout without environment files"; exit 1; }
@@ -76,7 +79,7 @@ fi
 case "${1:-migration}" in
   migration) test_file=walletMigration.integration.test.js ;;
   signed) test_file=signedOperation.integration.test.js ;;
-  pilot|cutover) test_file=pilotExecution.integration.test.js ;;
+  pilot|cutover|browser-cutover) test_file=pilotExecution.integration.test.js ;;
   hardening) test_file=securityHardening.integration.test.js ;;
   staging) test_file=stagingRehearsal.integration.test.js ;;
   backup) test_file=backupRestore.integration.test.js ;;
@@ -86,6 +89,21 @@ esac
 if [[ "${1:-}" == browser ]]; then
   [[ "$#" == 4 && "${CHAINTRACE_DISPOSABLE_BROWSER:-}" == 1 && "${CHAINTRACE_BROWSER_ISOLATION_REVIEWED:-}" == 1 ]]
   env -i PATH="$PATH" HOME="$HOME" DISPLAY="${DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-}" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_DISPOSABLE_BROWSER=1 CHAINTRACE_BROWSER_ISOLATION_REVIEWED=1 CHAINTRACE_EXTENSION_TREE_SHA256="${CHAINTRACE_EXTENSION_TREE_SHA256:-}" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" CHAINTRACE_BROWSER_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" node "server/tests/$test_file" "$2" "$3" "$4"
+elif [[ "${1:-}" == browser-cutover ]]; then
+  rc=0
+  env -i CHAINTRACE_PLAYWRIGHT_ROOT="$CHAINTRACE_PLAYWRIGHT_ROOT" CHAINTRACE_PLAYWRIGHT_TREE_SHA256="$CHAINTRACE_PLAYWRIGHT_TREE_SHA256" CHAINTRACE_CHROMIUM_ROOT="$CHAINTRACE_CHROMIUM_ROOT" CHAINTRACE_CHROMIUM_EXECUTABLE="$CHAINTRACE_CHROMIUM_EXECUTABLE" CHAINTRACE_CHROMIUM_SHA256="$CHAINTRACE_CHROMIUM_SHA256" CHAINTRACE_ISOLATION_EVIDENCE_FILE="$CHAINTRACE_ISOLATION_EVIDENCE_FILE" CHAINTRACE_ISOLATION_EVIDENCE_SHA256="$CHAINTRACE_ISOLATION_EVIDENCE_SHA256" CHAINTRACE_BROWSER_REPORT="$tmp/cutover.raw.json" PATH="$PATH" HOME="$HOME" DISPLAY="${DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-}" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_CUTOVER_FIXTURE=1 CHAINTRACE_DISPOSABLE_BROWSER=1 CHAINTRACE_BROWSER_ISOLATION_REVIEWED=1 CHAINTRACE_EXTENSION_TREE_SHA256="${CHAINTRACE_EXTENSION_TREE_SHA256:-}" CHAINTRACE_PILOT_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node "server/tests/$test_file" "$2" "$3" "$4" || rc=$?
+  report=""
+  if [[ "$rc" == 0 && -s "$tmp/cutover.raw.json" ]]; then report="$(cat "$tmp/cutover.raw.json")"; else rc=1; fi
+  # A browser observation is not released before the outer fixture is removed.
+  kill -- "-$hardhat_pid" 2>/dev/null || rc=1
+  wait "$hardhat_pid" 2>/dev/null || true
+  if kill -0 -- "-$hardhat_pid" 2>/dev/null; then rc=1; fi
+  docker rm -f -v "$mongo_id" >/dev/null || rc=1
+  if docker inspect "$mongo_id" >/dev/null 2>&1; then rc=1; fi
+  hardhat_pid=""; mongo_id=""
+  rm -rf "$tmp" || rc=1
+  trap - EXIT
+  if [[ "$rc" == 0 ]]; then printf 'CUTOVER_BROWSER_OBSERVATION %s\n' "$report"; else printf 'CUTOVER_BROWSER_FAILURE commit=%s cleanup_or_execution_failed\n' "$fixture_commit"; exit 1; fi
 elif [[ "${1:-}" == pilot || "${1:-}" == cutover ]]; then
   cutover=0; [[ "${1:-}" != cutover ]] || cutover=1
   env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_CUTOVER_FIXTURE="$cutover" CHAINTRACE_PILOT_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node "server/tests/$test_file"
