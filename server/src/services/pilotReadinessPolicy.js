@@ -17,7 +17,8 @@ function evaluate({readiness,proposalBytes,proposalSignatures,rawReports,reviews
   const cohort=JSON.parse(cohortBytes.toString("utf8")),products=JSON.parse(productScopeBytes.toString("utf8"));
   if(!exact(cohort,["schema","commit","accountRefs"])||cohort.schema!==1||cohort.commit!==ready.commit||!Array.isArray(cohort.accountRefs)||cohort.accountRefs.length!==p.accounts||!cohort.accountRefs.every(x=>typeof x==="string"&&DIGEST.test(x))||new Set(cohort.accountRefs).size!==p.accounts||!exact(products,["schema","commit","productRefs"])||products.schema!==1||products.commit!==ready.commit||!Array.isArray(products.productRefs)||products.productRefs.length!==p.products||!products.productRefs.every(x=>typeof x==="string"&&DIGEST.test(x))||new Set(products.productRefs).size!==p.products)return deny("INVALID_SCOPE_DOCUMENTS");
   const start=timestamp(p.startsAt),end=timestamp(p.expiresAt),manifestExpiry=timestamp(JSON.parse(readiness.manifestBytes.toString("utf8")).expiresAt);
-  if(start<now||end<=start||end-start>24*3600000||end>manifestExpiry)return deny("WINDOW_INVALID");
+  const walletExpiry=timestamp(JSON.parse(rawReports.wallet.toString("utf8")).details.approvalExpiresAt);
+  if(start<now||end<=start||end-start>24*3600000||end>manifestExpiry||end>walletExpiry)return deny("WINDOW_INVALID");
   if(!Array.isArray(p.stopConditions)||p.stopConditions.length!==STOPS.length||new Set(p.stopConditions).size!==STOPS.length||!STOPS.every(s=>p.stopConditions.includes(s))||![p.incidentReference,p.recoveryReference].every(s=>typeof s==="string"&&s.trim().length>=12&&s.length<=512))return deny("STOP_OR_RECOVERY_MISSING");
   if(!exact(proposalSignatures,ROLES)||typeof expectedOwnerFingerprint!=="string"||!DIGEST.test(expectedOwnerFingerprint))return deny("APPROVAL_MISSING");
   const keys={...readiness.trust,PROJECT_OWNER:ownerPublicKey},fingerprints=new Set();

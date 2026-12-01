@@ -22,13 +22,20 @@ function assemble(id,rawBytes,review,{commit,now=Date.now()}){
  if(!exact(review,id==="smoke"?["rawSha256","reference","manualChecks","deploymentBinding"]:["rawSha256","reference","manualChecks"])||review.rawSha256!==sha(rawBytes)||typeof review.reference!=="string"||review.reference.trim().length<12||review.reference.length>1024||!review.manualChecks||typeof review.manualChecks!=="object"||Array.isArray(review.manualChecks))throw Error("Review missing");
  if(id==="browser"&&(!raw.details||raw.details.fixtureOnly!==true||raw.details.harnessCompleted!==true||typeof raw.details.extensionVersion!=="string"||!DIGEST.test(raw.details.extensionTreeSha256||"")))throw Error("Incomplete browser execution");
  if(id==="backup"&&(!raw.details||raw.details.fixtureOnly!==true||raw.details.distinctMongoInstances!==true||raw.details.productionRecoveryCertified!==false||!DIGEST.test(raw.details.archiveSha256||"")||!Number.isSafeInteger(raw.details.archiveBytes)||raw.details.archiveBytes<1))throw Error("Incomplete recovery evidence");
- if(id==="wallet"&&(!raw.details||raw.details.scope!=="AUTHORIZED_OFFLINE_EXPORT"||raw.details.allAccountsEligible!==true||raw.details.migrationAuthorized!==false||!DIGEST.test(raw.details.exportSha256||"")||!DIGEST.test(raw.details.approvalSha256||"")))throw Error("Incomplete approved inventory");
+ if(id==="wallet"){
+  const d=raw.details;
+  if(!d||d.scope!=="AUTHORIZED_OFFLINE_EXPORT"||d.allAccountsEligible!==true||d.migrationAuthorized!==false||d.productionExecutionAuthorized!==false||!DIGEST.test(d.exportSha256||"")||!DIGEST.test(d.approvalSha256||"")||!Number.isSafeInteger(d.total)||d.total<1||d.total>10000||d.eligible!==d.total||!["unbound","invalid","publicTest","duplicate","unverified","staleProof","pendingOperations","ownershipReview","incompleteEvidence"].every(k=>d[k]===0))throw Error("Incomplete approved inventory");
+  const exported=timestamp(d.exportedAt),expires=timestamp(d.approvalExpiresAt);
+  if(exported>when||when-exported>7*86400000||expires<=now||expires<=when||expires-exported>7*86400000)throw Error("Expired or inconsistent wallet export approval");
+ }
  if(id==="sepolia"&&(!raw.details||raw.details.chainId!==11155111||!/^0x[a-f0-9]{40}$/.test(raw.details.contract||"")||!["genesisHash","codeHash","transactionHash","blockHash"].every(k=>/^0x[a-f0-9]{64}$/.test(raw.details[k]||""))||!DIGEST.test(raw.details.operationSha256||"")||!Number.isSafeInteger(raw.details.blockNumber)||raw.details.blockNumber<1||!Number.isSafeInteger(raw.details.logIndex)||raw.details.logIndex<0))throw Error("Incomplete live finality evidence");
  if(id==="smoke"){
   const d=raw.details;const binding=review.deploymentBinding;
   if(!d||!exact(binding,["before","after"])||d.commitBinding!=="EXTERNAL_DEPLOYMENT_REVIEW_REQUIRED")throw Error("Deployment review missing");
   const start=timestamp(d.startedAt),finish=timestamp(d.finishedAt);
-  if(start>finish||finish-start>120000||finish>now)throw Error("Invalid smoke interval");
+  if(start!==when||start>finish||finish-start>120000||finish>now)throw Error("Invalid smoke interval");
+  const expected={frontend_200:200,health_200:200,migration_403:403,signed_capability_403:403,signed_active_403:403};
+  if(!exact(d,[...Object.keys(expected),"startedAt","finishedAt","commitBinding"])||!Object.entries(expected).every(([k,status])=>exact(d[k],["httpStatus"])&&d[k].httpStatus===status))throw Error("Smoke HTTP observation inconsistent");
   for(const [name,b] of Object.entries(binding)){
    if(!exact(b,["observedAt","githubCommit","renderCommit","renderDeployId","renderStatus","vercelCommit","vercelDeploymentId","vercelAliasDeploymentId","vercelState"])||b.githubCommit!==commit||b.renderCommit!==commit||b.vercelCommit!==commit||b.renderStatus!=="live"||b.vercelState!=="READY"||!/^dep-[a-z0-9]+$/.test(b.renderDeployId)||!/^dpl_[A-Za-z0-9]+$/.test(b.vercelDeploymentId)||b.vercelAliasDeploymentId!==b.vercelDeploymentId)throw Error("Deployment mismatch");
    const t=timestamp(b.observedAt);if(t>now||(name==="before"?(t>start||start-t>300000):(t<finish||t-finish>300000)))throw Error("Deployment observation timing");

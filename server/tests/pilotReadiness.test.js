@@ -15,6 +15,7 @@ function input(p=plan){const proposalBytes=Buffer.from(JSON.stringify(p));return
 assert.equal(evaluate(input()).state,"PILOT_PLAN_REVIEWED_ONLY");assert.equal(evaluate(input()).productionExecutionAuthorized,false);
 const blocked=x=>{const r=evaluate(x);assert.equal(r.state,"BLOCKED");assert.equal(r.productionExecutionAuthorized,false);};
 for(const patch of [{accounts:3},{products:6},{concurrentOperations:2},{operation:"TRANSFER_PRODUCT"},{transfersEnabled:true},{walletMigrationEnabled:true},{legacyKeyRemoval:true},{productionExecutionAuthorized:true},{stopConditions:[]},{manifestSha256:"0".repeat(64)},{expiresAt:new Date(now+2*86400000).toISOString()}])blocked(input({...plan,...patch}));
+blocked(input({...plan,expiresAt:new Date(now+180000).toISOString()}));
 blocked({...input(),rawReports:{}});blocked({...input(),cohortBytes:Buffer.from("{}")});blocked(input({...plan,accounts:1}));blocked({...input(),expectedOwnerFingerprint:"0".repeat(64)});blocked({...input(),proposalSignatures:{}});blocked({...input(),now:now+2000});
 blocked({...input(),readiness:{...readiness,signatures:{}}});const same=input();same.ownerPublicKey=pem("SECURITY_REVIEWER");same.expectedOwnerFingerprint=fp("SECURITY_REVIEWER");same.proposalSignatures.PROJECT_OWNER=same.proposalSignatures.SECURITY_REVIEWER;blocked(same);
 console.log("PASS: exact signed pilot proposal, three distinct pinned roles, scope/window/stop conditions and readiness gates fail closed; no activation");

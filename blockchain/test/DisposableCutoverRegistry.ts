@@ -29,6 +29,22 @@ describe("DisposableCutoverRegistry",function(){
     await assert.rejects(call(p,await sign(p,{...domain,verifyingContract:outsider.address})),/Reviewer authorization denied/);
     await assert.rejects(call(p,await sign({...p,releaseId:hash("wrong-release")})),/Reviewer authorization denied/);
     await assert.rejects(call(p,["0x",sig[1],sig[2]]),/Invalid signature/);
+    // The alternate high-S ECDSA representation recovers the same signer in an
+    // unconstrained implementation. Construct raw bytes; ethers rejects high-S encoding.
+    const original=ethers.Signature.from(sig[0]);
+    const order=0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+    const malleable=ethers.concat([original.r,ethers.toBeHex(order-BigInt(original.s),32),ethers.toBeHex(original.v===27?28:27,1)]);
+    await assert.rejects(call(p,[malleable,sig[1],sig[2]]),/Invalid signature/);
+    for(const invalid of [
+      ethers.concat([original.r,original.s,"0x00"]),
+      ethers.concat([original.r,ethers.ZeroHash,ethers.toBeHex(original.v,1)]),
+      ethers.concat([ethers.ZeroHash,original.s,ethers.toBeHex(original.v,1)])
+    ])await assert.rejects(call(p,[invalid,sig[1],sig[2]]),/Invalid signature|Invalid signer/);
+    await assert.rejects(call(p,[sig[1],sig[0],sig[2]]),/Reviewer authorization denied/);
+    const noNonce={...p,nonce:ethers.ZeroHash};await assert.rejects(call(noNonce,await sign(noNonce)),/Replay or duplicate/);
+    assert.equal(await contract.usedNonce(p.nonce),false);
+    assert.equal(await contract.registeredCount(),0n);
+    assert.equal((await contract.products(ids[0])).owner,ethers.ZeroAddress);
     await assert.rejects(call({...p,expiresAt:start+301},sig),/Authorization expired or not yet valid/);
     await (await call(p,sig)).wait();
     assert.equal((await contract.products(ids[0])).owner,account.address);
@@ -39,19 +55,25 @@ describe("DisposableCutoverRegistry",function(){
     const expired=permit(1,"expired",start,start+120);
     await ethers.provider.send("evm_setNextBlockTimestamp",[start+120]);await ethers.provider.send("evm_mine",[]);
     await assert.rejects(call(expired,await sign(expired)),/Authorization expired or not yet valid/);
-    const q=permit(2,"nonce-C",start+120,start+240);
+    // Explicitly test the exclusive expiry boundary without advancing the block.
+    const expiredSignatures=await sign(expired);
+    await assert.rejects(contract.connect(account).registerAuthorized.staticCall(expired.productIdHash,expired.productHash,expired.nonce,expired.validAfter,expired.expiresAt,expiredSignatures),/Authorization expired or not yet valid/);
+    const secondPermit=permit(2,"second-wallet",start+120,start+240);
+    await (await call(secondPermit,await sign(secondPermit),second)).wait();
+    assert.equal((await contract.products(ids[2])).owner,second.address);
+    const q=permit(1,"nonce-B",start+120,start+240);
     await assert.rejects(contract.connect(outsider).halt(),/Halt denied/);
     await (await contract.connect(operator).halt()).wait();
-    await assert.rejects(call(q,await sign(q),second),/Pilot disabled/);
+    await assert.rejects(call(q,await sign(q),account),/Pilot disabled/);
     await assert.rejects(contract.connect(operator).halt(),/Halt denied/);
     assert.equal(await contract.halted(),true);
     assert.equal(await contract.usedNonce(q.nonce),false);
-    assert.equal(await contract.registeredCount(),1n);
+    assert.equal(await contract.registeredCount(),2n);
     const legacy=new ethers.Interface(["function registerProduct(string,string)","function transferProduct(string,address,string,string)"]);
     for(const data of [legacy.encodeFunctionData("registerProduct",["A","hash"]),legacy.encodeFunctionData("transferProduct",["A",outsider.address,"",""])])await assert.rejects(account.sendTransaction({to:address,data}));
     const later=(await ethers.provider.getBlock("latest"))!.timestamp+10;
     await assert.rejects(ethers.deployContract("DisposableCutoverRegistry",[reviewers.map(x=>x.address),operator.address,release,later,later+600,ids,hashes,[account.address,second.address,outsider.address]]),/Too many accounts/);
     await assert.rejects(ethers.deployContract("DisposableCutoverRegistry",[[reviewers[0].address,reviewers[0].address,reviewers[2].address],operator.address,release,later,later+600,ids,hashes,[account.address,account.address,second.address]]),/Distinct authorities required/);
-    console.log("CUTOVER_CONTRACT_PASS: typed scope, chain/contract/release binding, three reviewers, replay, expiry, permanent halt, no legacy entrypoints");
+    console.log("CUTOVER_CONTRACT_PASS: typed scope, chain/contract/release binding, three reviewers, high-S/zero/invalid-v rejection, exact expiry, second wallet, replay, permanent halt, no legacy entrypoints");
   });
 });
