@@ -9,7 +9,7 @@ fixture_commit="$(git rev-parse HEAD)"
 if [[ -n "${CHAINTRACE_EXPECTED_CHECKOUT:-}" ]]; then
   [[ "$fixture_commit" == "$CHAINTRACE_EXPECTED_CHECKOUT" ]] || { echo "Evidence checkout mismatch"; exit 1; }
 fi
-if [[ "${1:-}" == browser ]]; then
+if [[ "${1:-}" == browser || "${1:-}" == browser-cutover ]]; then
   [[ "$#" == 4 && "${CHAINTRACE_DISPOSABLE_BROWSER:-}" == 1 && "${CHAINTRACE_BROWSER_ISOLATION_REVIEWED:-}" == 1 && "${CHAINTRACE_EXTENSION_TREE_SHA256:-}" =~ ^[a-f0-9]{64}$ ]] || { echo "Browser preflight refused"; exit 1; }
 fi
 for file in .env server/.env blockchain/.env; do
@@ -76,7 +76,7 @@ fi
 case "${1:-migration}" in
   migration) test_file=walletMigration.integration.test.js ;;
   signed) test_file=signedOperation.integration.test.js ;;
-  pilot|cutover) test_file=pilotExecution.integration.test.js ;;
+  pilot|cutover|browser-cutover) test_file=pilotExecution.integration.test.js ;;
   hardening) test_file=securityHardening.integration.test.js ;;
   staging) test_file=stagingRehearsal.integration.test.js ;;
   backup) test_file=backupRestore.integration.test.js ;;
@@ -86,6 +86,8 @@ esac
 if [[ "${1:-}" == browser ]]; then
   [[ "$#" == 4 && "${CHAINTRACE_DISPOSABLE_BROWSER:-}" == 1 && "${CHAINTRACE_BROWSER_ISOLATION_REVIEWED:-}" == 1 ]]
   env -i PATH="$PATH" HOME="$HOME" DISPLAY="${DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-}" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_DISPOSABLE_BROWSER=1 CHAINTRACE_BROWSER_ISOLATION_REVIEWED=1 CHAINTRACE_EXTENSION_TREE_SHA256="${CHAINTRACE_EXTENSION_TREE_SHA256:-}" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" CHAINTRACE_BROWSER_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" node "server/tests/$test_file" "$2" "$3" "$4"
+elif [[ "${1:-}" == browser-cutover ]]; then
+  env -i PATH="$PATH" HOME="$HOME" DISPLAY="${DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-}" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_CUTOVER_FIXTURE=1 CHAINTRACE_DISPOSABLE_BROWSER=1 CHAINTRACE_BROWSER_ISOLATION_REVIEWED=1 CHAINTRACE_EXTENSION_TREE_SHA256="${CHAINTRACE_EXTENSION_TREE_SHA256:-}" CHAINTRACE_PILOT_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node "server/tests/$test_file" "$2" "$3" "$4"
 elif [[ "${1:-}" == pilot || "${1:-}" == cutover ]]; then
   cutover=0; [[ "${1:-}" != cutover ]] || cutover=1
   env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_CUTOVER_FIXTURE="$cutover" CHAINTRACE_PILOT_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node "server/tests/$test_file"
