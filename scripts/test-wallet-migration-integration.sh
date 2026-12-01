@@ -76,7 +76,7 @@ fi
 case "${1:-migration}" in
   migration) test_file=walletMigration.integration.test.js ;;
   signed) test_file=signedOperation.integration.test.js ;;
-  pilot) test_file=pilotExecution.integration.test.js ;;
+  pilot|cutover) test_file=pilotExecution.integration.test.js ;;
   hardening) test_file=securityHardening.integration.test.js ;;
   staging) test_file=stagingRehearsal.integration.test.js ;;
   backup) test_file=backupRestore.integration.test.js ;;
@@ -86,8 +86,9 @@ esac
 if [[ "${1:-}" == browser ]]; then
   [[ "$#" == 4 && "${CHAINTRACE_DISPOSABLE_BROWSER:-}" == 1 && "${CHAINTRACE_BROWSER_ISOLATION_REVIEWED:-}" == 1 ]]
   env -i PATH="$PATH" HOME="$HOME" DISPLAY="${DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-}" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_DISPOSABLE_BROWSER=1 CHAINTRACE_BROWSER_ISOLATION_REVIEWED=1 CHAINTRACE_EXTENSION_TREE_SHA256="${CHAINTRACE_EXTENSION_TREE_SHA256:-}" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" CHAINTRACE_BROWSER_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" node "server/tests/$test_file" "$2" "$3" "$4"
-elif [[ "${1:-}" == pilot ]]; then
-  env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_PILOT_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node "server/tests/$test_file"
+elif [[ "${1:-}" == pilot || "${1:-}" == cutover ]]; then
+  cutover=0; [[ "${1:-}" != cutover ]] || cutover=1
+  env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_CUTOVER_FIXTURE="$cutover" CHAINTRACE_PILOT_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node "server/tests/$test_file"
 elif [[ "${1:-}" == backup ]]; then
   env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_BACKUP_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" CHAINTRACE_RESTORE_CONTAINER="$restore_id" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node "server/tests/$test_file"
 else

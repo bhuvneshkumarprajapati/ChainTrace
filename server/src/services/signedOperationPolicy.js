@@ -13,7 +13,7 @@ function localConfig(env=process.env) {
   const local=migration.localDatabaseConfig(mapped);
   if(!/^chaintrace_migration_test_signed[a-z0-9]*$/.test(local.dbName)) throw Error("Dedicated signed-operation fixture database required");
   const base={...local,...migration.isolatedConfig(mapped,local.dbName)};
-  if(env.CHAINTRACE_PILOT_FIXTURE==="true"||local.dbName.startsWith("chaintrace_migration_test_signedpilot"))return require("./pilotExecutionPolicy").config(base,env);
+  if(env.CHAINTRACE_CUTOVER_FIXTURE==="1"||env.CHAINTRACE_PILOT_FIXTURE==="true"||local.dbName.startsWith("chaintrace_migration_test_signedpilot"))return require("./pilotExecutionPolicy").config(base,env);
   return base;
 }
 const nextRoles={MANUFACTURER:"SUPPLIER",SUPPLIER:"DISTRIBUTOR",DISTRIBUTOR:"RETAILER",RETAILER:"CUSTOMER"};

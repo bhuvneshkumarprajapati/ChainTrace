@@ -100,9 +100,12 @@ function field(value,max,required=false){
 async function passwordCheck(user,password){
  if(typeof password!=="string"||!password||password.length>1024||!await bcrypt.compare(password,user.password))throw fail("Reauthentication failed",403);
 }
-router.get("/capability",run(async(req,chain)=>({enabled:true,chainId:req.fixture.chainId,contract:req.fixture.contract,genesisHash:chain.genesisHash,runtimeCode:chain.runtimeCode,...(req.fixture.pilot?await pilot.status(req.fixture,req.user):{})})));
+router.get("/capability",run(async(req,chain)=>{
+ if(req.fixture.cutover&&await chain.halted())await pilot.halt(req.fixture,"ON_CHAIN_HALT");
+ return {enabled:true,chainId:req.fixture.chainId,contract:req.fixture.contract,genesisHash:chain.genesisHash,runtimeCode:chain.runtimeCode,...(req.fixture.pilot?await pilot.status(req.fixture,req.user):{})};
+}));
 router.post("/pilot/halt",async(req,res)=>{
- try{if(!req.fixture.pilot)throw fail("Pilot disabled",403);const u=await User.findById(req.user._id).lean();if(!u)throw fail("Pilot operator denied",403);await pilot.operator(req.fixture,u);await passwordCheck(u,req.body?.password);await pilot.halt(req.fixture,"OPERATOR_HALT");return res.json({success:true,halted:true,productionExecutionAuthorized:false});}catch(e){return res.status(e.status||503).json({success:false,message:"Pilot halt request denied"});}
+ try{if(!req.fixture.pilot)throw fail("Pilot disabled",403);const u=await User.findById(req.user._id).lean();if(!u)throw fail("Pilot operator denied",403);await pilot.operator(req.fixture,u);await passwordCheck(u,req.body?.password);await pilot.halt(req.fixture,"OPERATOR_HALT");const extra=req.fixture.cutover?{onChainHaltRequired:true,transaction:{from:(await pilot.load(req.fixture)).p.cutover.operatorWallet,to:req.fixture.contract,chainId:"0x7a69",value:"0x0",data:require("../services/cutoverPermit").iface.encodeFunctionData("halt")}}:{};return res.json({success:true,halted:true,productionExecutionAuthorized:false,...extra});}catch(e){return res.status(e.status||503).json({success:false,message:"Pilot halt request denied"});}
 });
 async function checkHistory(i,chain,session){
  const prior=await Intent.find({productId:i.productId,state:"COMPLETED"}).sort({blockNumber:1}).limit(101).session(session||null).lean();
@@ -116,6 +119,7 @@ async function checkHistory(i,chain,session){
 router.get("/active",run(async(req)=>{if(req.fixture.pilot)await pilot.status(req.fixture,req.user);return {intents:(await Intent.find({actor:req.user._id,state:{$ne:"COMPLETED"}}).sort({createdAt:-1}).limit(20).lean()).map(view)};}));
 router.get("/:id",run(async(req,chain)=>({intent:view(await load(req,chain))})));
 router.post("/prepare",run(async(req,chain)=>{
+ if(req.fixture.cutover&&await chain.halted()){await pilot.halt(req.fixture,"ON_CHAIN_HALT");throw fail("Pilot halted",423);}
  const body=req.body||{},kind=body.kind;
  if(req.fixture.pilot&&kind!=="REGISTER_PRODUCT")throw fail("Pilot registration only",403);
  if(!["REGISTER_PRODUCT","TRANSFER_PRODUCT"].includes(kind))throw fail("Invalid operation kind",400);
@@ -163,7 +167,7 @@ router.post("/prepare",run(async(req,chain)=>{
   await Intent.create([i],{session});
   await audit(i,"SIGNED_OPERATION_PREPARED",{nonce:i.nonce},session);
  });
- return {intent:view(i),transaction:unsigned(i)};
+ return {intent:view(i),transaction:req.fixture.cutover?null:unsigned(i)};
 }));
 router.post("/:id/resume",run(async(req,chain)=>{
  const i=await load(req,chain);
@@ -176,11 +180,11 @@ router.post("/:id/resume",run(async(req,chain)=>{
  await checkHistory(i,chain);
  let signingExpiresAt=new Date(Date.now()+300000);
  await atomic(async session=>{if(req.fixture.pilot){await pilot.touch(req.fixture,i,session,"resume");signingExpiresAt=i.signingExpiresAt;}await locks(i,session);const current=await accounts(i,session);if(current.actor.password!==actor.password)throw fail("Credentials changed");await cas(i,{signingExpiresAt},session);});
- return {intent:view({...i,signingExpiresAt}),transaction:unsigned(i)};
+ return {intent:view({...i,signingExpiresAt}),transaction:req.fixture.cutover?null:unsigned(i)};
 }));
 router.post("/:id/sign-check",run(async(req,chain)=>{
- if(!req.fixture.pilot)throw fail("Pilot disabled",403);const i=await load(req,chain);if(i.state!=="PREPARED"||!(new Date(i.signingExpiresAt).getTime()>Date.now()))throw fail("Signing expired",423);await locks(i);await accounts(i);const b=await chain.checkBefore(i);if(b.nonce!==i.nonce||!await chain.originalBlock(i))throw fail("Original transaction unavailable");
- await atomic(async session=>{await pilot.touch(req.fixture,i,session,"sign");await locks(i,session);await accounts(i,session);await cas(i,{pilotSignIssuedAt:i.pilotSignIssuedAt},session);});return {intent:view(i),transaction:unsigned(i)};
+ if(!req.fixture.pilot)throw fail("Pilot disabled",403);if(req.fixture.cutover&&await chain.halted()){await pilot.halt(req.fixture,"ON_CHAIN_HALT");throw fail("Pilot halted",423);}const i=await load(req,chain);if(i.state!=="PREPARED"||!(new Date(i.signingExpiresAt).getTime()>Date.now()))throw fail("Signing expired",423);await locks(i);await accounts(i);const b=await chain.checkBefore(i);if(b.nonce!==i.nonce||!await chain.originalBlock(i))throw fail("Original transaction unavailable");
+ await atomic(async session=>{await pilot.touch(req.fixture,i,session,"sign");await locks(i,session);await accounts(i,session);await cas(i,{pilotSignIssuedAt:i.pilotSignIssuedAt},session);});return {intent:{...view(i),...(req.fixture.cutover?{cutoverPermit:i.cutoverPermit}:{})},transaction:unsigned(i)};
 }));
 async function reconcile(req,chain,recover=false){
  const i=await load(req,chain);

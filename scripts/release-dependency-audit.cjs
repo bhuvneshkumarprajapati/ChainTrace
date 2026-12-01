@@ -24,7 +24,7 @@ for(const mode of ["all","runtime"]){
  const findings=Object.values(report.vulnerabilities).map(v=>({name:v.name,severity:v.severity,isDirect:v.isDirect,range:v.range,nodes:v.nodes,via:v.via.map(a=>typeof a==="string"?a:{source:a.source,name:a.name,severity:a.severity,title:a.title,url:a.url,range:a.range}),fixAvailable:v.fixAvailable}));
  console.log("DEPENDENCY_AUDIT "+JSON.stringify({directory:path.basename(cwd),mode,sha256:digest,counts:report.metadata.vulnerabilities,findings}));
  const counts=report.metadata.vulnerabilities;if(!["high","critical","total"].every(k=>Number.isSafeInteger(counts[k])&&counts[k]>=0))throw Error("Invalid audit counts");
- if(gate){if(mode==="runtime"||project==="."){if(counts.total!==0)blocked=true;}else if(project==="server"){if(counts.high||counts.critical)blocked=true;}else if(counts.total!==0)blocked=true;}
+ if(gate){if(mode==="runtime"||project==="."){if(counts.total!==0)blocked=true;}else if(counts.total!==0)blocked=true;}
 
 }
 
