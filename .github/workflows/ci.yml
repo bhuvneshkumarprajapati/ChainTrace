@@ -111,6 +111,7 @@ jobs:
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
           cp blockchain/package.json blockchain/package-lock.json "$tmp/"
+          node -e 'const fs=require("node:fs"),p=process.argv[1],l=JSON.parse(fs.readFileSync(p)); delete l.packages["node_modules/glob"]; fs.writeFileSync(p,JSON.stringify(l,null,2)+"\n");' "$tmp/package-lock.json"
           (cd "$tmp" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund)
           node scripts/release-dependency-audit.cjs "$tmp" blockchain/package-lock.json
       - name: Install blockchain dependencies
