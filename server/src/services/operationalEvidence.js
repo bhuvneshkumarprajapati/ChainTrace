@@ -7,8 +7,8 @@ const exact=(o,k)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).len
 const commitValid=s=>typeof s==="string"&&SHA.test(s);
 function timestamp(s){if(typeof s!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(s))throw Error("Invalid timestamp");const n=Date.parse(s);if(!Number.isFinite(n)||new Date(n).toISOString()!==s)throw Error("Invalid timestamp");return n;}
 function offline(e=process.env){if(e.NODE_ENV!=="test"||e.RENDER||e.RENDER_SERVICE_ID||e.VERCEL||e.VERCEL_ENV||e.USER_SIGNED_OPERATIONS_ENABLED==="true"||e.WALLET_MIGRATION_EXECUTION_ENABLED==="true"||e.SECURITY_HARDENING_FIXTURE==="true")throw Error("Standalone offline operation only");}
-const MANUAL=Object.freeze({ci:[],browser:["reviewed_extension","network_isolation","wrong_network","account_network_change","replacement"],sepolia:["provider_independence"],wallet:["export_authorization","complete_inventory","ownership_history"],backup:[],rollback:["reorg_halt","rpc_outage","incident_runbook"],smoke:[],legacy:CHECKS.legacy});
-const sourceKinds=Object.freeze({ci:"AUTOMATED_CI",browser:"ACTUAL_METAMASK",sepolia:"LIVE_INDEPENDENT_RPC",wallet:"AUTHORIZED_OFFLINE_EXPORT",backup:"ACTUAL_DISPOSABLE_RESTORE",rollback:"ACTUAL_DISPOSABLE_REHEARSAL",smoke:"LIVE_READ_ONLY_HTTP",legacy:"MANUAL_SIGNING_RETIREMENT_PLAN"});
+const MANUAL=Object.freeze({ci:[],browser:["reviewed_extension","network_isolation","wrong_network","account_network_change","replacement"],cutoverBrowser:["extension_provenance","network_isolation","tooling_provenance"],sepolia:["provider_independence"],wallet:["export_authorization","complete_inventory","ownership_history"],backup:[],rollback:["reorg_halt","rpc_outage","incident_runbook"],smoke:[],legacy:CHECKS.legacy});
+const sourceKinds=Object.freeze({ci:"AUTOMATED_CI",browser:"ACTUAL_METAMASK",cutoverBrowser:"ACTUAL_CUTOVER_METAMASK",sepolia:"LIVE_INDEPENDENT_RPC",wallet:"AUTHORIZED_OFFLINE_EXPORT",backup:"ACTUAL_DISPOSABLE_RESTORE",rollback:"ACTUAL_DISPOSABLE_REHEARSAL",smoke:"LIVE_READ_ONLY_HTTP",legacy:"MANUAL_SIGNING_RETIREMENT_PLAN"});
 // Reports are observations, not signed approvals. Preserve failures and unknowns.
 function observation(id,commit,checks,{source=sourceKinds[id],now=Date.now(),details={}}={}){
  if(!Object.hasOwn(REQUIRED,id)||!commitValid(commit)||!Number.isSafeInteger(now)||!exact(checks,CHECKS[id])||!Object.values(checks).every(x=>["PASS","FAIL","NOT_RUN","UNVERIFIED"].includes(x))||![sourceKinds[id],"SIMULATED","SYNTHETIC"].includes(source))throw Error("Invalid observation");
@@ -21,6 +21,10 @@ function assemble(id,rawBytes,review,{commit,now=Date.now()}){
  const when=timestamp(raw.observedAt);if(when>now||now-when>7*86400000)throw Error("Stale observation");
  if(!exact(review,id==="smoke"?["rawSha256","reference","manualChecks","deploymentBinding"]:["rawSha256","reference","manualChecks"])||review.rawSha256!==sha(rawBytes)||typeof review.reference!=="string"||review.reference.trim().length<12||review.reference.length>1024||!review.manualChecks||typeof review.manualChecks!=="object"||Array.isArray(review.manualChecks))throw Error("Review missing");
  if(id==="browser"&&(!raw.details||raw.details.fixtureOnly!==true||raw.details.harnessCompleted!==true||typeof raw.details.extensionVersion!=="string"||!DIGEST.test(raw.details.extensionTreeSha256||"")))throw Error("Incomplete browser execution");
+ if(id==="cutoverBrowser"){
+  const d=raw.details;
+  if(!exact(d,["fixtureOnly","chainId","cleanupCompleted","extensionVersion","extensionTreeSha256","playwrightTreeSha256","chromiumSha256","isolationEvidenceSha256","registrationHash","haltHash"])||d.fixtureOnly!==true||d.chainId!==31337||d.cleanupCompleted!==true||typeof d.extensionVersion!=="string"||!d.extensionVersion.length||d.extensionVersion.length>100||!["extensionTreeSha256","playwrightTreeSha256","chromiumSha256","isolationEvidenceSha256"].every(k=>DIGEST.test(d[k]||""))||!["registrationHash","haltHash"].every(k=>/^0x[a-f0-9]{64}$/.test(d[k]||"")&&!/^0x0{64}$/.test(d[k]))||d.registrationHash===d.haltHash)throw Error("Incomplete cutover browser evidence");
+ }
  if(id==="backup"&&(!raw.details||raw.details.fixtureOnly!==true||raw.details.distinctMongoInstances!==true||raw.details.productionRecoveryCertified!==false||!DIGEST.test(raw.details.archiveSha256||"")||!Number.isSafeInteger(raw.details.archiveBytes)||raw.details.archiveBytes<1))throw Error("Incomplete recovery evidence");
  if(id==="wallet"){
   const d=raw.details;
@@ -28,7 +32,7 @@ function assemble(id,rawBytes,review,{commit,now=Date.now()}){
   const exported=timestamp(d.exportedAt),expires=timestamp(d.approvalExpiresAt);
   if(exported>when||when-exported>7*86400000||expires<=now||expires<=when||expires-exported>7*86400000)throw Error("Expired or inconsistent wallet export approval");
  }
- if(id==="sepolia"&&(!raw.details||raw.details.chainId!==11155111||!/^0x[a-f0-9]{40}$/.test(raw.details.contract||"")||!["genesisHash","codeHash","transactionHash","blockHash"].every(k=>/^0x[a-f0-9]{64}$/.test(raw.details[k]||""))||!DIGEST.test(raw.details.operationSha256||"")||!Number.isSafeInteger(raw.details.blockNumber)||raw.details.blockNumber<1||!Number.isSafeInteger(raw.details.logIndex)||raw.details.logIndex<0))throw Error("Incomplete live finality evidence");
+ if(id==="sepolia"&&(!raw.details||raw.details.chainId!==11155111||!/^0x[a-f0-9]{40}$/.test(raw.details.contract||"")||!["genesisHash","codeHash","transactionHash","blockHash"].every(k=>/^0x[a-f0-9]{64}$/.test(raw.details[k]||""))||!DIGEST.test(raw.details.operationSha256||"")||!Number.isSafeInteger(raw.details.blockNumber)||raw.details.blockNumber<1||!Number.isSafeInteger(raw.details.logIndex)||raw.details.logIndex<0||!Number.isSafeInteger(raw.details.transactionIndex)||raw.details.transactionIndex<0))throw Error("Incomplete live finality evidence");
  if(id==="smoke"){
   const d=raw.details;const binding=review.deploymentBinding;
   if(!d||!exact(binding,["before","after"])||d.commitBinding!=="EXTERNAL_DEPLOYMENT_REVIEW_REQUIRED")throw Error("Deployment review missing");

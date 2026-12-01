@@ -57,7 +57,7 @@ async function openAdapter(url,expected,transport=fetch){
   const index=quantity(matches[0].logIndex);
   if(r.logs.filter(l=>quantity(l.logIndex)===index).length!==1)throw Error("Duplicate receipt log index");
   const containing=await rpc("eth_getBlockByNumber",["0x"+final.blockNumber.toString(16),false]);
-  if(!containing||containing.hash!==final.blockHash||quantity(containing.number)!==final.blockNumber||!Array.isArray(containing.transactions)||containing.transactions.filter(t=>t===hash).length!==1)throw Error("Transaction absent from canonical block");
+  if(!containing||containing.hash!==final.blockHash||quantity(containing.number)!==final.blockNumber||!Array.isArray(containing.transactions)||containing.transactions.filter(t=>t===hash).length!==1||containing.transactions[quantity(tx.transactionIndex)]!==hash)throw Error("Transaction absent from canonical block");
   if((await block(final.blockNumber))?.hash!==final.blockHash)throw Error("Operation block changed");
   return {index,blockHash:final.blockHash,transactionIndex:quantity(tx.transactionIndex)};
  }
@@ -88,7 +88,7 @@ async function assess(hash,{env=process.env,transport=fetch,operation}={}){
   if(JSON.stringify(final)!==JSON.stringify(result))throw Error("Operation finality changed");
   const [againA,againB]=await Promise.all([a.operationEvidence(hash,operation,final),b.operationEvidence(hash,operation,final)]);
   if(JSON.stringify(againA)!==JSON.stringify(x)||JSON.stringify(againB)!==JSON.stringify(y))throw Error("Operation evidence changed");
-  return {...result,eventVerified:true,logIndex:x.index};
+  return {...result,eventVerified:true,logIndex:x.index,transactionIndex:x.transactionIndex};
  }
  return result;
 }

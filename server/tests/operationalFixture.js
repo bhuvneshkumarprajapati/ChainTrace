@@ -2,9 +2,10 @@ const {observation,assemble,sha,CHECKS,REQUIRED}=require("../src/services/operat
 const bytes=o=>Buffer.from(JSON.stringify(o)),checks=id=>Object.fromEntries(CHECKS[id].map(k=>[k,"PASS"]));
 function details(id,now){const h="a".repeat(64),hash="0x"+h;return ({
  browser:{fixtureOnly:true,harnessCompleted:true,extensionVersion:"fixture",extensionTreeSha256:h},
+ cutoverBrowser:{fixtureOnly:true,chainId:31337,cleanupCompleted:true,extensionVersion:"fixture",extensionTreeSha256:h,playwrightTreeSha256:h,chromiumSha256:h,isolationEvidenceSha256:h,registrationHash:hash,haltHash:"0x"+"b".repeat(64)},
  backup:{fixtureOnly:true,distinctMongoInstances:true,productionRecoveryCertified:false,archiveSha256:h,archiveBytes:100},
  wallet:{scope:"AUTHORIZED_OFFLINE_EXPORT",allAccountsEligible:true,migrationAuthorized:false,productionExecutionAuthorized:false,total:2,eligible:2,unbound:0,invalid:0,publicTest:0,duplicate:0,unverified:0,staleProof:0,pendingOperations:0,ownershipReview:0,incompleteEvidence:0,exportSha256:h,approvalSha256:h,exportedAt:new Date(now-3000).toISOString(),approvalExpiresAt:new Date(now+120000).toISOString()},
- sepolia:{chainId:11155111,contract:"0x"+"a".repeat(40),genesisHash:hash,codeHash:hash,transactionHash:hash,blockHash:hash,operationSha256:h,blockNumber:123,logIndex:1},
+ sepolia:{chainId:11155111,contract:"0x"+"a".repeat(40),genesisHash:hash,codeHash:hash,transactionHash:hash,blockHash:hash,operationSha256:h,blockNumber:123,logIndex:1,transactionIndex:0},
  smoke:{frontend_200:{httpStatus:200},health_200:{httpStatus:200},migration_403:{httpStatus:403},signed_capability_403:{httpStatus:403},signed_active_403:{httpStatus:403},startedAt:new Date(now-1000).toISOString(),finishedAt:new Date(now-500).toISOString(),commitBinding:"EXTERNAL_DEPLOYMENT_REVIEW_REQUIRED"}
  })[id]||{};}
 function raw(id,commit,now,overrides={}){return bytes(observation(id,commit,{...checks(id),...overrides},{now:now-1000,details:details(id,now)}));}

@@ -1,12 +1,13 @@
 // Offline evidence verifier only. It cannot authorize or enable production execution.
 const {createHash,createPublicKey,verify}=require("node:crypto");
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/;
-const REQUIRED=Object.freeze({ci:"AUTOMATED_CI",browser:"ACTUAL_METAMASK",sepolia:"LIVE_INDEPENDENT_RPC",wallet:"AUTHORIZED_OFFLINE_EXPORT",backup:"ACTUAL_DISPOSABLE_RESTORE",rollback:"ACTUAL_DISPOSABLE_REHEARSAL",smoke:"LIVE_READ_ONLY_HTTP",legacy:"MANUAL_SIGNING_RETIREMENT_PLAN"});
+const REQUIRED=Object.freeze({ci:"AUTOMATED_CI",browser:"ACTUAL_METAMASK",cutoverBrowser:"ACTUAL_CUTOVER_METAMASK",sepolia:"LIVE_INDEPENDENT_RPC",wallet:"AUTHORIZED_OFFLINE_EXPORT",backup:"ACTUAL_DISPOSABLE_RESTORE",rollback:"ACTUAL_DISPOSABLE_REHEARSAL",smoke:"LIVE_READ_ONLY_HTTP",legacy:"MANUAL_SIGNING_RETIREMENT_PLAN"});
 const sha256=b=>createHash("sha256").update(b).digest("hex");
 const exact=(obj,keys)=>obj&&typeof obj==="object"&&!Array.isArray(obj)&&Object.keys(obj).length===keys.length&&keys.every(k=>Object.hasOwn(obj,k));
 const CHECKS=Object.freeze({
  ci:["eleven_checks","exact_commit","dependency_release_gate"],
  browser:["reviewed_extension","network_isolation","connection_proof","registration","transfer","rejection","wrong_account","wrong_network","account_network_change","reload_restart","replacement","duplicate_submission","expired_authorization","dashboard","hosted_denial"],
+ cutoverBrowser:["extension_provenance","network_isolation","tooling_provenance","concealment","rejection","registration","restart_recovery","wallet_halt","post_halt_denial","cleanup"],
  sepolia:["provider_independence","chain_identity","historical_code","finality","event_provenance"],
  wallet:["export_authorization","complete_inventory","proof_freshness","conflict_resolution","pending_operations","ownership_history"],
  backup:["actual_dump_restore","checksum","isolated_target","documents_indexes","source_unchanged"],
