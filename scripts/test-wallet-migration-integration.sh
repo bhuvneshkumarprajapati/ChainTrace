@@ -128,7 +128,7 @@ elif [[ "${1:-}" == backup ]]; then
   # state, not kill -0 alone (which also returns success for a zombie).
   group_clean=0
   for attempt in $(seq 1 10); do
-    if processes="$(ps -eo pgid=,stat=)" && ! awk -v pg="$hardhat_pid" '$1==pg && $2 !~ /^Z/ {found=1} END{exit !found}' <<<"$processes"; then
+    if processes="$(ps -eo pgid=,stat=)" && live_count="$(awk -v pg="$hardhat_pid" '$1==pg && $2 !~ /^Z/ {count++} END{print count+0}' <<<"$processes")" && [[ "$live_count" == 0 ]]; then
       group_clean=1; break
     fi
     sleep 1
