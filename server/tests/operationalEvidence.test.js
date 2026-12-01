@@ -24,6 +24,7 @@ async function main(){
  assert.throws(()=>verifyBundle(artifacts,{...rawReports,browser:Buffer.from("{}")},reviews,commit,now));
  const forged={...reviews.smoke,deploymentBinding:{...reviews.smoke.deploymentBinding,after:{...reviews.smoke.deploymentBinding.after,renderCommit:"b".repeat(40)}}};assert.throws(()=>assemble("smoke",rawReports.smoke,forged,{commit,now}));
  assert.throws(()=>assemble("smoke",rawReports.smoke,review(rawReports.smoke),{commit,now}));
+ for(const patch of [{vercelAlias:"other.vercel.app"},{renderServiceId:"srv-other"},{vercelProjectId:"prj_other"},{renderLiveAt:new Date(now).toISOString()},{vercelAliasUpdatedAt:new Date(now-3500).toISOString()}])assert.throws(()=>assemble("smoke",rawReports.smoke,{...reviews.smoke,deploymentBinding:{...reviews.smoke.deploymentBinding,after:{...reviews.smoke.deploymentBinding.after,...patch}}},{commit,now}));
  for(const [id,patch] of [["smoke",{health_200:{httpStatus:503}}],["smoke",{startedAt:new Date(now-2000).toISOString()}],["wallet",{approvalExpiresAt:new Date(now-1).toISOString()}],["wallet",{pendingOperations:1}],["wallet",{eligible:1}],["wallet",{approvalExpiresAt:undefined}]]){
   const original=JSON.parse(rawReports[id]);const changed=bytes({...original,details:{...original.details,...patch}});
   const modified={...reviews[id],rawSha256:sha(changed)};
