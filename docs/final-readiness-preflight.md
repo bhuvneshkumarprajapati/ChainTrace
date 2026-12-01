@@ -8,6 +8,9 @@ NODE_ENV=test node server/scripts/preflight-final-readiness.js EXACT_CHECKOUT_SH
 ```
 The command reads only the nine known raw/review/artifact triplets, reconstructs using the existing assembly rules, and reports sanitized states. The pinned deployment reviewer public-key fingerprint must be independently provisioned for smoke assembly. It never signs, writes evidence, contacts providers, or authorizes execution. Exit 1 is deliberate even when every local artifact matches: local consistency is not trust. An invalid observation cannot be repaired by guessing or modifying its original bytes. Recollect expired or mixed-commit observations. The clean checkout check does not prove deployed identity. Run the existing signed manifest and pilot validators separately with independently established trust pins.
 
+## Final security-review regression coverage
+The CLI refuses inherited GIT_* overrides and symlinked evidence directory paths, disables Git optional locks and fsmonitor for checkout checks, and retains the existing no-follow evidence-file reader. Use a canonical path in a private, operator-controlled directory; do not allow concurrent untrusted modification of the checkout or evidence directory. The test suite uses a temporary local Git repository, synthetic evidence and ephemeral test-only reviewer keys. It exercises a clean and dirty checkout, wrong commit, unsafe directory permissions, in-checkout directory, symlink directory/file, hosted and enabled-execution environments, and the complete nine-artifact bundle, including all 27 missing-file cases and each tampered assembled artifact. Even a matching full bundle exits 1 and remains BLOCKED. No actual evidence or approvals are created by these tests.
+
 ## Operational collection sequence (not executed by this PR)
 | Evidence | Required next action |
 | --- | --- |
