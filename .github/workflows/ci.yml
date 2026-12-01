@@ -85,22 +85,22 @@ jobs:
           cache-dependency-path: blockchain/package-lock.json
 
       - name: Check out current production smoke checker (read-only)
-        if: github.event_name == 'pull_request' && github.event.pull_request.base.sha == '49ccf223dafe610652754e5e1834f88c75231a8d'
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.sha == '46027581eb48f8b4a1f2f0fa6b62a0c31895f3db'
         uses: actions/checkout@v4
         with:
-          ref: 49ccf223dafe610652754e5e1834f88c75231a8d
+          ref: 46027581eb48f8b4a1f2f0fa6b62a0c31895f3db
           path: production-smoke-checkout
           persist-credentials: false
       - name: Observe current production public GET endpoints
-        if: github.event_name == 'pull_request' && github.event.pull_request.base.sha == '49ccf223dafe610652754e5e1834f88c75231a8d'
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.sha == '46027581eb48f8b4a1f2f0fa6b62a0c31895f3db'
         shell: bash
         run: |
           cd production-smoke-checkout
-          test "$(git rev-parse HEAD)" = 49ccf223dafe610652754e5e1834f88c75231a8d
+          test "$(git rev-parse HEAD)" = 46027581eb48f8b4a1f2f0fa6b62a0c31895f3db
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
           set +e
-          env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test node server/scripts/run-production-smoke.js 49ccf223dafe610652754e5e1834f88c75231a8d "$tmp/smoke.raw.json"
+          env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test node server/scripts/run-production-smoke.js 46027581eb48f8b4a1f2f0fa6b62a0c31895f3db "$tmp/smoke.raw.json"
           rc=$?
           set -e
           if test -f "$tmp/smoke.raw.json"; then printf "PRODUCTION_SMOKE_OBSERVATION "; cat "$tmp/smoke.raw.json"; echo; else echo "PRODUCTION_SMOKE_BLOCKED_NO_REPORT"; fi
