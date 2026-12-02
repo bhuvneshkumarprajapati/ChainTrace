@@ -1252,11 +1252,11 @@ export default function Dashboard() {
 
             icon={Package}
 
-            label="Total Products"
+            label="Recent page products"
 
             value={dashboardStats.total}
 
-            description="Products currently available"
+            description="Products in the currently loaded page"
 
           />
 
@@ -1270,7 +1270,7 @@ export default function Dashboard() {
 
             value={dashboardStats.onChain}
 
-            description="Products with blockchain proof"
+            description="In the loaded page, with blockchain proof"
 
           />
 
@@ -1284,7 +1284,7 @@ export default function Dashboard() {
 
             value={dashboardStats.delivered}
 
-            description="Products marked delivered"
+            description="In the loaded page, marked delivered"
 
           />
 
@@ -1298,7 +1298,7 @@ export default function Dashboard() {
 
             value={dashboardStats.owned}
 
-            description="Products currently owned"
+            description="Owned by you within the loaded page"
 
           />
 

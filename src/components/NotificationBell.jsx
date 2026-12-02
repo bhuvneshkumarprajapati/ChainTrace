@@ -439,7 +439,7 @@ const NotificationBell = () => {
               {notifications.length > 0 && (
                 <div className="border-t border-white/10 px-5 py-3">
                   <p className="text-center text-[10px] uppercase tracking-widest text-white/20">
-                    ChainTrace Notification Center
+                    Recent notifications (latest page only)
                   </p>
                 </div>
               )}
