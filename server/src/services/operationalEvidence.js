@@ -21,6 +21,10 @@ function assemble(id,rawBytes,review,{commit,now=Date.now()}){
  if(!exact(raw,["schema","id","source","commit","observedAt","checks","result","details","productionExecutionAuthorized"])||raw.schema!==1||raw.id!==id||raw.source!==REQUIRED[id]||raw.commit!==commit||raw.productionExecutionAuthorized!==false||!exact(raw.checks,CHECKS[id])||!Object.values(raw.checks).every(v=>["PASS","NOT_RUN","UNVERIFIED"].includes(v))||raw.result!==(Object.values(raw.checks).every(v=>v==="PASS")?"PASS":"BLOCKED"))throw Error("Wrong or simulated observation");
  const when=timestamp(raw.observedAt);if(when>now||now-when>7*86400000)throw Error("Stale observation");
  if(!exact(review,id==="smoke"?["rawSha256","reference","manualChecks","deploymentBinding","deploymentProvenance"]:["rawSha256","reference","manualChecks"])||review.rawSha256!==sha(rawBytes)||typeof review.reference!=="string"||review.reference.trim().length<12||review.reference.length>1024||!review.manualChecks||typeof review.manualChecks!=="object"||Array.isArray(review.manualChecks))throw Error("Review missing");
+ if(id==="ci"){
+  const d=raw.details;
+  if(!exact(d,["mode","runId","testedCommit","jobCount","gateCandidate","gateResult","productionExecutionAuthorized"])||d.mode!=="MAIN_PUSH"||typeof d.runId!=="string"||!/^\d{1,20}$/.test(d.runId)||d.testedCommit!==commit||d.jobCount!==12||d.gateCandidate!==commit||d.gateResult!=="PASS"||d.productionExecutionAuthorized!==false)throw Error("Main-push aggregate CI evidence required");
+ }
  if(id==="browser"&&(!raw.details||raw.details.fixtureOnly!==true||raw.details.harnessCompleted!==true||typeof raw.details.extensionVersion!=="string"||!DIGEST.test(raw.details.extensionTreeSha256||"")))throw Error("Incomplete browser execution");
  if(id==="cutoverBrowser"){
   const d=raw.details;

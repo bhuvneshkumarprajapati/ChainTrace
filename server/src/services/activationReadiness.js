@@ -5,7 +5,7 @@ const REQUIRED=Object.freeze({ci:"AUTOMATED_CI",browser:"ACTUAL_METAMASK",cutove
 const sha256=b=>createHash("sha256").update(b).digest("hex");
 const exact=(obj,keys)=>obj&&typeof obj==="object"&&!Array.isArray(obj)&&Object.keys(obj).length===keys.length&&keys.every(k=>Object.hasOwn(obj,k));
 const CHECKS=Object.freeze({
- ci:["eleven_checks","exact_commit","dependency_release_gate"],
+ ci:["eleven_checks","exact_commit","dependency_release_gate","aggregate_gate"],
  browser:["reviewed_extension","network_isolation","connection_proof","registration","transfer","rejection","wrong_account","wrong_network","account_network_change","reload_restart","replacement","duplicate_submission","expired_authorization","dashboard","hosted_denial"],
  cutoverBrowser:["extension_provenance","network_isolation","tooling_provenance","concealment","rejection","registration","restart_recovery","wallet_halt","post_halt_denial","cleanup"],
  sepolia:["provider_independence","chain_identity","historical_code","finality","event_provenance"],

@@ -57,6 +57,7 @@ async function main(){
  assert.throws(()=>finalize(unfinished,"b".repeat(40)));
  const incompleteBackup=bytes({...JSON.parse(rawReports.backup),details:{...JSON.parse(rawReports.backup).details,cleanupCompleted:false}});
  assert.throws(()=>assemble("backup",incompleteBackup,review(incompleteBackup),{commit,now}));
+ for(const patch of [{mode:"STACKED_PROSPECTIVE_MERGE"},{mode:"PROSPECTIVE_MERGE"},{jobCount:11},{gateCandidate:"b".repeat(40)},{gateResult:"FAIL"},{productionExecutionAuthorized:true},{runId:123}]){const ci=JSON.parse(rawReports.ci);const changed=bytes({...ci,details:{...ci.details,...patch}});assert.throws(()=>assemble("ci",changed,review(changed),{commit,now}));}
  const m=manifest(artifacts,commit,now);assert.equal(m.commit,commit);assert.equal(Date.parse(m.expiresAt),now-1000+7*86400000);
  assert.throws(()=>manifest(artifacts,"b".repeat(40),now));assert.throws(()=>manifest(artifacts,commit,now+8*86400000));
  console.log("PASS: mocked fixed GET-only smoke checks, strict disabled responses, bounded response, simulation and missing/failed observation refusal, evidence digest and manifest expiry");

@@ -4,7 +4,7 @@ const {REQUIRED,CHECKS,observation,assemble,sha}=require("../src/services/operat
 const commit="a".repeat(40),now=Date.UTC(2026,0,1),encode=x=>Buffer.from(JSON.stringify(x));
 // These objects are synthetic unit-test inputs, never operational evidence.
 function fixture(overrides={}){
- const raw={...observation("ci",commit,Object.fromEntries(CHECKS.ci.map(k=>[k,"PASS"])),{now}),...overrides};
+ const raw={...observation("ci",commit,Object.fromEntries(CHECKS.ci.map(k=>[k,"PASS"])),{now,details:{mode:"MAIN_PUSH",runId:"123",testedCommit:commit,jobCount:12,gateCandidate:commit,gateResult:"PASS",productionExecutionAuthorized:false}}),...overrides};
  const bytes=encode(raw),review={rawSha256:sha(bytes),reference:"synthetic unit test only",manualChecks:{}};
  let artifact={};try{artifact=assemble("ci",bytes,review,{commit,now});}catch{}
  return {"ci.raw.json":bytes,"ci.review.json":encode(review),"ci.json":encode(artifact)};
