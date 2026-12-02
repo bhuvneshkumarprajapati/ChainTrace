@@ -399,7 +399,7 @@ export default function Dashboard() {
 
     } catch (err) {
 
-      console.error(err);
+      console.error("Dashboard operation failed");
 
 
 
@@ -457,7 +457,7 @@ export default function Dashboard() {
 
     } catch (err) {
 
-      console.error(err);
+      console.error("Dashboard operation failed");
 
     } finally {
 
@@ -493,7 +493,7 @@ export default function Dashboard() {
 
     } catch (err) {
 
-      console.error(err);
+      console.error("Dashboard operation failed");
 
 
 
@@ -597,7 +597,7 @@ export default function Dashboard() {
 
     } catch (err) {
 
-      console.error(err);
+      console.error("Dashboard operation failed");
 
 
 

@@ -83,7 +83,7 @@ function Products() {
         setProducts(response.data.products || []);
         setPage(response.data.page || null);
       } catch (err) {
-        console.error("Products fetch error:", err);
+        console.error("Products fetch error");
 
         setError(
           err.response?.data?.message ||

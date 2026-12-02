@@ -134,7 +134,7 @@ function RegisterProduct() {
         blockchainNetwork: "Ethereum",
       });
     } catch (error) {
-      console.error("Product registration error:", error);
+      console.error("Product registration error");
 
       setError(
         error.response?.data?.message ||

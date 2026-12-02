@@ -242,7 +242,7 @@ export default function AdminDashboard() {
       );
       updatePage("logs",auditLogsResponse);
     } catch (err) {
-      console.error("Admin dashboard error:", err);
+      console.error("Admin dashboard error");
 
       if (err.response?.status === 401) {
         localStorage.removeItem("token");
@@ -281,7 +281,7 @@ export default function AdminDashboard() {
         "Users refreshed successfully."
       );
     } catch (err) {
-      console.error(err);
+      console.error("AdminDashboard operation failed");
 
       setError(
         err.response?.data?.message ||
@@ -311,7 +311,7 @@ export default function AdminDashboard() {
         "Products refreshed successfully."
       );
     } catch (err) {
-      console.error(err);
+      console.error("AdminDashboard operation failed");
 
       setError(
         err.response?.data?.message ||
@@ -335,7 +335,7 @@ export default function AdminDashboard() {
       setVerificationHistory(response.data.verifications || []);
       updatePage("verifications",response);
     } catch (err) {
-      console.error("Verification history fetch error:", err);
+      console.error("Verification history fetch error");
       setError(
         err.response?.data?.message ||
           "Failed to load verification history."
@@ -362,10 +362,7 @@ export default function AdminDashboard() {
       );
       updatePage("notifications",response);
     } catch (err) {
-      console.error(
-        "Notification fetch error:",
-        err
-      );
+      console.error("Notification fetch error");
 
       setError(
         err.response?.data?.message ||
@@ -395,7 +392,7 @@ export default function AdminDashboard() {
         "Audit logs refreshed successfully."
       );
     } catch (err) {
-      console.error(err);
+      console.error("AdminDashboard operation failed");
 
       setError(
         err.response?.data?.message ||
@@ -458,7 +455,7 @@ export default function AdminDashboard() {
       // may create an audit record later.
       await refreshAuditLogs();
     } catch (err) {
-      console.error(err);
+      console.error("AdminDashboard operation failed");
 
       setError(
         err.response?.data?.message ||
@@ -483,7 +480,7 @@ export default function AdminDashboard() {
         response.data.stats || stats
       );
     } catch (err) {
-      console.error(err);
+      console.error("AdminDashboard operation failed");
     }
   };
 
@@ -542,7 +539,7 @@ export default function AdminDashboard() {
       // Refresh audit logs
       await refreshAuditLogs();
     } catch (err) {
-      console.error(err);
+      console.error("AdminDashboard operation failed");
 
       setError(
         err.response?.data?.message ||
@@ -604,10 +601,7 @@ export default function AdminDashboard() {
       await fetchNotifications();
       await refreshStatsOnly();
     } catch (err) {
-      console.error(
-        "Product status update error:",
-        err
-      );
+      console.error("Product status update error");
 
       setError(
         err.response?.data?.message ||
