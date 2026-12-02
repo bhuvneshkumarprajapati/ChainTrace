@@ -11,7 +11,9 @@ async function main(){
  const block={number:11,hash:tx.blockHash,timestamp:123}, encoded=iface.encodeEventLog(iface.getEvent("ProductTransferred"),["A",source,destination,123]);
  const log={address:contract,...encoded,removed:false,transactionHash:tx.hash,blockHash:block.hash,blockNumber:11,index:0},r={status:1,hash:tx.hash,blockNumber:11,blockHash:block.hash,logs:[log]};
  assert(receiptMatches(i,tx,r,block,12));assert(!receiptMatches(i,tx,r,block,11));assert(!receiptMatches(i,tx,{...r,status:0},block,12));assert(!receiptMatches(i,tx,r,{...block,hash:"changed"},12));
- for(const bad of [{...log,removed:true},{...log,removed:undefined},{...log,transactionHash:"0x"+"d".repeat(64)},{...log,blockHash:"0x"+"d".repeat(64)},{...log,blockNumber:10},{...log,index:-1},{...log,data:"0x"},{...log,topics:[...log.topics.slice(0,3),zeroPadValue(source,32)]}])assert(!receiptMatches(i,tx,{...r,logs:[bad]},block,12));
+ for(const bad of [{...log,removed:true},{...log,removed:null},{...log,removed:"false"},{...log,transactionHash:"0x"+"d".repeat(64)},{...log,blockHash:"0x"+"d".repeat(64)},{...log,blockNumber:10},{...log,index:-1},{...log,data:"0x"},{...log,topics:[...log.topics.slice(0,3),zeroPadValue(source,32)]}])assert(!receiptMatches(i,tx,{...r,logs:[bad]},block,12));
+ const {removed,...formattedLog}=log;assert(receiptMatches(i,tx,{...r,logs:[formattedLog]},block,12));
+ assert(!receiptMatches(i,tx,{...r,logs:[formattedLog]}, {...block,hash:"0x"+"d".repeat(64)},12));
  assert(!receiptMatches(i,tx,{...r,logs:[log,log]},block,12));assert(!receiptMatches(i,{...tx,blockNumber:10},r,block,12));assert(!receiptMatches(i,tx,r,{...block,timestamp:124},12));
  console.log("PASS: receipt provenance, wrong owner, duplicate event and canonical transaction regressions");
  assert(policy.allowed("REGISTER_PRODUCT","MANUFACTURER"));assert(!policy.allowed("REGISTER_PRODUCT","SUPPLIER"));assert(!policy.allowed("TRANSFER_PRODUCT","MANUFACTURER","CUSTOMER"));

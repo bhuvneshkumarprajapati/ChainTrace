@@ -28,7 +28,10 @@ function receiptMatches(i,tx,r,block,tip) {
   const relevant=r.logs.filter(l=>normalize(l.address)===i.contract&&l.topics?.[0]===iface.getEvent(name).topicHash);
   if(relevant.length!==1)return false;
   const l=relevant[0];
-  if(l.removed!==false||l.transactionHash!==tx.hash||l.blockHash!==r.blockHash||l.blockNumber!==r.blockNumber||
+  // ethers 6.17.0 formatReceiptLog omits removed (unlike formatLog).
+  // Accept its absent field only with independently checked receipt/block provenance;
+  // any explicit non-false value is rejected.
+  if((l.removed!==undefined&&l.removed!==false)||l.transactionHash!==tx.hash||l.blockHash!==r.blockHash||l.blockNumber!==r.blockNumber||
    !Number.isSafeInteger(l.index)||l.index<0||l.topics.length!==(i.kind==="TRANSFER_PRODUCT"?4:3)||
    l.topics[1]!==keccak256(toUtf8Bytes(i.productId))||l.topics[2]!==zeroPadValue(i.source,32))return false;
   const parsed=iface.parseLog(l);
