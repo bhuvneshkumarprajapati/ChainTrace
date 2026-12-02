@@ -3,7 +3,7 @@ const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
 const helmet = require("helmet");
-const morgan = require("morgan");
+const { requestTelemetry, apiErrorHandler, notFound } = require("./middleware/apiOperationalSafety");
 require("dotenv").config();
 
 const connectDB = require("./config/db");
@@ -27,6 +27,7 @@ const PORT = process.env.PORT || 5000;
 // ====================
 // Security
 // ====================
+app.use(requestTelemetry());
 app.use(helmet());
 
 // ====================
@@ -68,9 +69,9 @@ app.use(
         return callback(null, true);
       }
 
-      console.warn("Blocked by CORS:", origin);
-
-      return callback(new Error("Origin not allowed by CORS"));
+      const error = new Error("Origin not allowed by CORS");
+      error.code = "CHAINTRACE_CORS_DENIED";
+      return callback(error);
     },
     credentials: true,
   })
@@ -79,13 +80,13 @@ app.use(
 // ====================
 // Body Parser
 // ====================
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "100kb" }));
+app.use(express.urlencoded({ extended: true, limit: "100kb", parameterLimit: 1000 }));
 
 // ====================
 // Logger
 // ====================
-app.use(morgan("dev"));
+// Request telemetry is installed before CORS and body parsing.
 
 // ====================
 // API Routes
@@ -141,31 +142,9 @@ app.get("/api/health", (req, res) => {
 // ====================
 // 404 Handler
 // ====================
-app.use((req, res) => {
-  res.status(404).json({
-    success: false,
-    message: "Route not found: " + req.originalUrl,
-  });
-});
+app.use(notFound);
 
-// ====================
-// Error Handler
-// ====================
-app.use((err, req, res, next) => {
-  if (err.message === "Origin not allowed by CORS") {
-    return res.status(403).json({
-      success: false,
-      message: "Origin not allowed by CORS",
-    });
-  }
-
-  console.error("Server error:", err.message);
-
-  return res.status(500).json({
-    success: false,
-    message: "Internal server error",
-  });
-});
+app.use(apiErrorHandler);
 
 // ====================
 // Start Server
