@@ -10,6 +10,7 @@ const expectedTrustSha256=createHash("sha256").update(JSON.stringify(Object.from
 const m={schema:1,scope:"READINESS_REVIEW_ONLY",commit,createdAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+60000).toISOString(),evidence:Object.fromEntries(Object.entries(REQUIRED).map(([id,kind])=>[id,{kind,result:"PASS",commit,observedAt:new Date(now-2000).toISOString(),sha256:createHash("sha256").update(artifacts[id]).digest("hex")}]))};
 function input(manifest=m){const manifestBytes=Buffer.from(JSON.stringify(manifest));return {manifestBytes,artifacts,trust,expectedTrustSha256,expectedCommit:commit,now,signatures:Object.fromEntries(roles.map(r=>[r,sign(null,manifestBytes,keys[r].privateKey).toString("base64")]))};}
 const ok=validate(input());assert.equal(ok.state,"READY_FOR_SEPARATE_APPROVAL");assert.equal(ok.productionExecutionAuthorized,false);
+const missing={...artifacts};delete missing.cutoverBrowser;assert.equal(validate({...input(),artifacts:missing}).state,"BLOCKED");
 const blocked=x=>{const r=validate(x);assert.equal(r.state,"BLOCKED");assert.equal(r.productionExecutionAuthorized,false);};
 blocked({...input(),expectedCommit:"b".repeat(40)});blocked({...input(),artifacts:{...artifacts,browser:Buffer.from("tampered")}});blocked({...input(),signatures:{}});blocked({...input(),now:now+60001});
 blocked(input({...m,evidence:{...m.evidence,browser:{...m.evidence.browser,kind:"MOCKED"}}}));
