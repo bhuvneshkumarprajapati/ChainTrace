@@ -34,3 +34,26 @@ test("actual controllers reject arbitrary event claims and missing/non-owner tra
  assert.equal((await run(transferProduct,{productId:"CT-1",toUser:b})).code,403);Product.findOne=async()=>({currentOwner:b});assert.equal((await run(transferProduct,{productId:"CT-1",toUser:b})).code,403);
  Product.findOne=async()=>({currentOwner:a});User.findById=async()=>({_id:a,role:"ADMIN"});assert.equal((await run(transferProduct,{productId:"CT-1",toUser:a})).code,400);assert.equal(writes,0);
 });
+
+
+test("public verification preserves proof and display fields without leaking personal or internal record data",async t=>{
+ const Product=require("../src/models/Product"),Verification=require("../src/models/Verification"),Notification=require("../src/models/Notification"),chain=require("../src/services/blockchainService");
+ const controllerPath=require.resolve("../src/controllers/verificationController");
+ const old={find:Product.findOne,create:Verification.create,notify:Notification.create,verify:chain.verifyProductOnBlockchain,cache:require.cache[controllerPath],error:console.error,log:console.log};
+ const logs=[];console.error=(...v)=>logs.push(v);console.log=(...v)=>logs.push(v);
+ t.after(()=>{Product.findOne=old.find;Verification.create=old.create;Notification.create=old.notify;chain.verifyProductOnBlockchain=old.verify;console.error=old.error;console.log=old.log;if(old.cache)require.cache[controllerPath]=old.cache;else delete require.cache[controllerPath];});
+ const wallet="0x"+"a".repeat(40),party={_id:a,name:"Fixture",organization:"Fixture Org",email:"private@example.invalid",walletAddress:wallet,role:"MANUFACTURER",internal:"private-field"};
+ const product={_id:b,productId:"CT-1",name:"Fixture",description:"Fixture",category:"Fixture",registrationLocation:"Warehouse",location:"Warehouse",ipfsHash:"",qrCode:"CT-1",status:"REGISTERED",manufacturer:party,currentOwner:party};
+ product.productHash=require("../src/services/productHashService").generateProductHash({productId:product.productId,name:product.name,description:product.description,category:product.category,location:product.registrationLocation,ipfsHash:product.ipfsHash});
+ const selections=[];Product.findOne=()=>{const q={populate(_key,select){selections.push(select);return q;},then(resolve){return Promise.resolve(product).then(resolve);}};return q;};
+ const createdAt=new Date("2026-01-01T00:00:00.000Z");
+ Verification.create=async v=>({...v,_id:a,createdAt,internal:"private-record"});Notification.create=async()=>({});
+ chain.verifyProductOnBlockchain=async()=>({valid:true,manufacturer:wallet,currentOwner:wallet});
+ delete require.cache[controllerPath];const {verifyProduct}=require(controllerPath);
+ const invoke=async()=>{const res={status(n){this.code=n;return this;},json(v){this.body=v;return this;}};await verifyProduct({body:{productId:"CT-1",scannedHash:"CT-1"},ip:"192.0.2.55"},res);return res;};
+ const result=await invoke();assert.equal(result.code,200);assert.equal(result.body.result,"AUTHENTIC");assert.equal(result.body.proof.ownershipValid,true);assert.equal(result.body.proof.blockchainCurrentOwner,wallet);assert.deepEqual(result.body.product.manufacturer,{name:"Fixture",organization:"Fixture Org"});assert.deepEqual(result.body.product.currentOwner,result.body.product.manufacturer);assert.deepEqual(result.body.verification,{createdAt});
+ assert(selections.every(s=>!s.includes("email")));const encoded=JSON.stringify(result.body);for(const value of ["private@example.invalid","192.0.2.55","private-field","private-record","ipAddress","mongoOwnerWallet","mongoManufacturerWallet"])assert(!encoded.includes(value));
+ chain.verifyProductOnBlockchain=old.verify; // controller uses the original captured mock; reload for the error scenario.
+ chain.verifyProductOnBlockchain=async()=>{throw Error("private-rpc-secret timeout");};delete require.cache[controllerPath];const failing=require(controllerPath).verifyProduct;
+ const res={status(n){this.code=n;return this;},json(v){this.body=v;return this;}};await failing({body:{productId:"CT-1"}},res);assert.equal(res.code,503);assert(!JSON.stringify(res.body).includes("private-rpc-secret"));assert(!JSON.stringify(logs).includes("private-rpc-secret"));assert(!JSON.stringify(logs).includes(wallet));
+});
