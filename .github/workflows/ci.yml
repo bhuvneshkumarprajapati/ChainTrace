@@ -5,7 +5,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, feat/required-ci-merge-gate, feat/operational-api-hardening, feat/api-authorization-event-integrity, feat/database-cursor-pagination]
+    branches: [main, feat/required-ci-merge-gate, feat/operational-api-hardening, feat/api-authorization-event-integrity, feat/database-cursor-pagination, feat/operational-monitoring-reliability]
 
 permissions:
   contents: read
