@@ -4,6 +4,7 @@ const SupplyChainEvent = require("../models/SupplyChainEvent");
 const { matchesProductQr } = require("../services/qrVerification");
 const Verification = require("../models/Verification");
 const Notification = require("../models/Notification");
+const {validVerification, notificationBudget} = require("../services/apiEventPolicy");
 const {
   generateProductHash,
 } = require("../services/productHashService");
@@ -63,12 +64,12 @@ const isTemporaryBlockchainError = (error) => {
 // ====================
 const verifyProduct = async (req, res) => {
   try {
-    const { productId, scannedHash } = req.body;
+    const { productId, scannedHash } = req.body || {};
 
-    if (!productId) {
+    if (!validVerification(req.body)) {
       return res.status(400).json({
         success: false,
-        message: "Product ID is required",
+        message: "Valid product ID and scan data are required",
       });
     }
 
@@ -303,8 +304,11 @@ const verifyProduct = async (req, res) => {
       ipAddress: req.ip,
     });
 
-    // CREATE NOTIFICATION
+    // Retain verification records; suppress repeated equivalent notifications
+    // within a bounded process-local cooldown. Never cache authenticity.
+    const claim = notificationBudget.claim(String(product._id), verificationResult, riskLevel);
     try {
+      if (claim) {
       const isAuthentic = verificationResult === "AUTHENTIC";
 
       await Notification.create({
@@ -321,15 +325,11 @@ const verifyProduct = async (req, res) => {
         product: product._id,
       });
 
-      console.log(
-        `Verification notification created for manufacturer of ${product.productId}`
-      );
+      }
     } catch (notificationError) {
-      // Notification failure must not affect verification.
-      console.error(
-        "VERIFICATION NOTIFICATION ERROR:",
-        notificationError.message
-      );
+      // Retry eligibility on delivery failure; never expose notification errors.
+      notificationBudget.release(claim);
+      console.error("Verification notification failed");
     }
 
     // FINAL RESPONSE

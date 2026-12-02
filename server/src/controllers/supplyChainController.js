@@ -3,6 +3,7 @@ const Product = require("../models/Product");
 const User = require("../models/User");
 const AuditLog = require("../models/AuditLog");
 const Notification = require("../models/Notification");
+const {validTransfer, ownsProduct} = require("../services/apiEventPolicy");
 
 const {
   transferProductOnBlockchain,
@@ -25,73 +26,13 @@ const allowedNextRoles = {
 // CREATE SUPPLY CHAIN EVENT
 // ======================================================
 
-const createSupplyChainEvent = async (req, res) => {
-  try {
-    const {
-      productId,
-      eventType,
-      location,
-      description,
-      blockchainTxHash,
-      toUser,
-    } = req.body;
-
-    if (!productId || !eventType) {
-      return res.status(400).json({
-        success: false,
-        message: "productId and eventType are required",
-      });
-    }
-
-    const product = await Product.findOne({
-      productId: productId.toUpperCase(),
-    });
-
-    if (!product) {
-      return res.status(404).json({
-        success: false,
-        message: "Product not found",
-      });
-    }
-
-    const event = await SupplyChainEvent.create({
-      product: product._id,
-      eventType,
-      fromUser: req.user._id,
-      toUser: toUser || undefined,
-      location: location || product.location,
-      description,
-      blockchainTxHash: blockchainTxHash || "",
-    });
-
-    await event.populate([
-      {
-        path: "fromUser",
-        select: "name email organization role walletAddress",
-      },
-      {
-        path: "toUser",
-        select: "name email organization role walletAddress",
-      },
-    ]);
-
-    return res.status(201).json({
-      success: true,
-      message: "Supply-chain event created successfully",
-      event,
-    });
-  } catch (error) {
-    console.error("=================================");
-    console.error("CREATE SUPPLY CHAIN EVENT ERROR");
-    console.error("=================================");
-    console.error(error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to create supply-chain event",
-    });
-  }
-};
+// No client-supplied transaction or event claim is authoritative. Retire this
+// unused generic write path rather than create a second receipt ingestion path.
+const createSupplyChainEvent = async (req, res) => res.status(403).json({
+  success: false,
+  code: "UNVERIFIED_EVENT_CREATION_DISABLED",
+  message: "Direct event creation is disabled. Use the authorized product operation."
+});
 
 // ======================================================
 // GET PRODUCT HISTORY
@@ -237,16 +178,13 @@ const transferProduct = async (req, res) => {
       toUser,
       location,
       description,
-    } = req.body;
+    } = req.body || {};
 
-    // ==================================================
-    // VALIDATE INPUT
-    // ==================================================
-
-    if (!productId || !toUser) {
+    // Validate before queries or signing.
+    if (!validTransfer(req.body)) {
       return res.status(400).json({
         success: false,
-        message: "productId and receiver user ID are required",
+        message: "Valid product ID, receiver user ID and transfer details are required",
       });
     }
 
@@ -255,7 +193,7 @@ const transferProduct = async (req, res) => {
     // ==================================================
 
     const product = await Product.findOne({
-      productId: productId.toUpperCase(),
+      productId: productId.trim().toUpperCase(),
     });
 
     if (!product) {
@@ -282,11 +220,7 @@ const transferProduct = async (req, res) => {
     // CURRENT OWNER CHECK
     // ==================================================
 
-    if (
-      product.currentOwner &&
-      product.currentOwner.toString() !==
-        req.user._id.toString()
-    ) {
+    if (!ownsProduct(product, req.user)) {
       return res.status(403).json({
         success: false,
         message:
@@ -298,6 +232,9 @@ const transferProduct = async (req, res) => {
     // ROLE FLOW VALIDATION
     // ==================================================
 
+    if (String(receiver._id) === String(req.user._id)) {
+      return res.status(400).json({success:false,message:"Cannot transfer to the current owner"});
+    }
     const senderRole = req.user.role;
     const receiverRole = receiver.role;
 

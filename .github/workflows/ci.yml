@@ -5,7 +5,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, feat/required-ci-merge-gate]
+    branches: [main, feat/required-ci-merge-gate, feat/operational-api-hardening]
 
 permissions:
   contents: read
@@ -349,6 +349,16 @@ jobs:
               case "$cmp" in "="|">") ;; *) exit 1;; esac
               printf "ALPINE_OPENSSL_VERIFIED %s %s\n" "$p" "$v"
             done'
+      - name: Verify patched Alpine BusyBox packages in isolated backend image
+        run: |
+          docker run --rm --network none --entrypoint sh chaintrace-backend:ci -ec '
+            for p in busybox busybox-binsh ssl_client; do
+              v=$(awk -v pkg="$p" '"'"'BEGIN{RS="";FS="\n"} {n="";v="";for(i=1;i<=NF;i++){if($i ~ /^P:/)n=substr($i,3);if($i ~ /^V:/)v=substr($i,3)}if(n==pkg){print v;count++}} END{if(count!=1)exit 1}'"'"' /lib/apk/db/installed)
+              printf "%s\n" "$v" | grep -Eq "^[0-9]+[.][0-9]+[.][0-9]+-r[0-9]+$"
+              cmp=$(apk version -t "$v" 1.37.0-r32)
+              case "$cmp" in "="|">") ;; *) exit 1;; esac
+              printf "ALPINE_BUSYBOX_VERIFIED %s %s\n" "$p" "$v"
+            done'
       - name: Verify patched ws in backend runtime image (no network or application startup)
         run: |
           docker run --rm --network none --entrypoint node chaintrace-backend:ci -e 'const assert=require("node:assert/strict"),{createRequire}=require("node:module"); const r=createRequire(require.resolve("ethers")); assert.equal(r("ws/package.json").version,"8.23.1"); console.log("WS_DOCKER_RUNTIME_VERIFIED 8.23.1");'
@@ -379,6 +389,16 @@ jobs:
       - name: Build backend image for scanning
         run: docker build -t chaintrace-backend:scan ./server
 
+      - name: Verify patched Alpine BusyBox packages in isolated backend image
+        run: |
+          docker run --rm --network none --entrypoint sh chaintrace-backend:scan -ec '
+            for p in busybox busybox-binsh ssl_client; do
+              v=$(awk -v pkg="$p" '"'"'BEGIN{RS="";FS="\n"} {n="";v="";for(i=1;i<=NF;i++){if($i ~ /^P:/)n=substr($i,3);if($i ~ /^V:/)v=substr($i,3)}if(n==pkg){print v;count++}} END{if(count!=1)exit 1}'"'"' /lib/apk/db/installed)
+              printf "%s\n" "$v" | grep -Eq "^[0-9]+[.][0-9]+[.][0-9]+-r[0-9]+$"
+              cmp=$(apk version -t "$v" 1.37.0-r32)
+              case "$cmp" in "="|">") ;; *) exit 1;; esac
+              printf "ALPINE_BUSYBOX_VERIFIED %s %s\n" "$p" "$v"
+            done'
       - name: Scan backend image
         uses: aquasecurity/trivy-action@v0.36.0
         with:
