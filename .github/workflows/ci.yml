@@ -5,7 +5,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, feat/required-ci-merge-gate, feat/operational-api-hardening, feat/api-authorization-event-integrity, feat/database-cursor-pagination, feat/operational-monitoring-reliability]
+    branches: [main, feat/required-ci-merge-gate, feat/operational-api-hardening, feat/api-authorization-event-integrity, feat/database-cursor-pagination, feat/operational-monitoring-reliability, feat/final-isolated-recovery-certification]
 
 permissions:
   contents: read
@@ -47,6 +47,12 @@ jobs:
 
       - name: Assess backend npm dependencies and proposed Docker lock alignment
         run: node scripts/release-dependency-audit.cjs server --gate
+      - name: Validate isolated browser harness syntax
+        run: |
+          node --check server/tests/helpers/cutoverBrowserFixture.js
+          node --check server/tests/pilotExecution.integration.test.js
+          bash -n scripts/test-wallet-migration-integration.sh
+          bash -n scripts/run-staging-rehearsal.sh
       - name: Run backend tests
         run: npm test
         working-directory: server
