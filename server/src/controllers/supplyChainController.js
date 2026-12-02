@@ -63,11 +63,11 @@ const getProductHistory = async (req, res) => {
     })
       .populate(
         "fromUser",
-        "name email organization role walletAddress"
+        "name organization role walletAddress"
       )
       .populate(
         "toUser",
-        "name email organization role walletAddress"
+        "name organization role walletAddress"
       )
       .sort({ timestamp: 1 });
 
@@ -84,12 +84,9 @@ const getProductHistory = async (req, res) => {
 
       blockchainHistoryAvailable = true;
     } catch (blockchainError) {
-      blockchainHistoryError = blockchainError.message;
+      blockchainHistoryError = "Blockchain history temporarily unavailable";
 
-      console.error(
-        `Blockchain history unavailable for ${normalizedProductId}:`,
-        blockchainError.message
-      );
+      console.error("Blockchain history unavailable");
     }
 
     return res.status(200).json({
@@ -110,11 +107,7 @@ const getProductHistory = async (req, res) => {
       blockchainHistoryError,
     });
   } catch (error) {
-    console.error("=================================");
-    console.error("GET SUPPLY CHAIN HISTORY ERROR");
-    console.error("=================================");
-    console.error(error);
-
+    console.error("Supply chain history failed");
     return res.status(500).json({
       success: false,
       message: "Failed to fetch supply-chain history",
@@ -140,11 +133,11 @@ const getRecentActivity = async (req, res) => {
       )
       .populate(
         "fromUser",
-        "name email organization role walletAddress"
+        "name organization role walletAddress"
       )
       .populate(
         "toUser",
-        "name email organization role walletAddress"
+        "name organization role walletAddress"
       )
       .sort({ timestamp: -1 })
       .limit(10);
@@ -155,11 +148,7 @@ const getRecentActivity = async (req, res) => {
       events,
     });
   } catch (error) {
-    console.error("=================================");
-    console.error("GET RECENT ACTIVITY ERROR");
-    console.error("=================================");
-    console.error(error);
-
+    console.error("Recent activity failed");
     return res.status(500).json({
       success: false,
       message: "Failed to fetch recent blockchain activity",
@@ -315,18 +304,6 @@ const transferProduct = async (req, res) => {
     // LOG TRANSFER
     // ==================================================
 
-    console.log("=================================");
-    console.log("SUPPLY CHAIN TRANSFER");
-    console.log("=================================");
-    console.log("Product:", product.productId);
-    console.log("Sender:", req.user.email);
-    console.log("Sender Role:", senderRole);
-    console.log("Sender Wallet:", senderWalletAddress);
-    console.log("Receiver:", receiver.email);
-    console.log("Receiver Role:", receiverRole);
-    console.log("Receiver Wallet:", receiverWalletAddress);
-    console.log("=================================");
-
     // ==================================================
     // DETERMINE PRODUCT STATUS
     // ==================================================
@@ -355,10 +332,6 @@ const transferProduct = async (req, res) => {
     // BLOCKCHAIN FIRST, MONGODB SECOND
     // ==================================================
 
-    console.log(
-      `Transferring ${product.productId} on blockchain...`
-    );
-
     const blockchainResult =
       await transferProductOnBlockchain(
         product.productId,
@@ -368,8 +341,6 @@ const transferProduct = async (req, res) => {
         finalDescription
       );
 
-    console.log("Blockchain transfer successful:");
-    console.log(blockchainResult);
 
     // ==================================================
     // UPDATE PRODUCT IN MONGODB
@@ -430,14 +401,9 @@ const transferProduct = async (req, res) => {
         },
       });
 
-      console.log(
-        `Audit log created for product ${product.productId}`
-      );
+
     } catch (auditError) {
-      console.error(
-        "AUDIT LOG ERROR:",
-        auditError.message
-      );
+      console.error("Transfer audit log failed");
     }
 
     // ==================================================
@@ -465,15 +431,10 @@ const transferProduct = async (req, res) => {
         product: product._id,
       });
 
-      console.log(
-        `Notification created for ${receiver.email}`
-      );
+
     } catch (notificationError) {
       // Notification failure should not undo a successful blockchain transfer.
-      console.error(
-        "NOTIFICATION ERROR:",
-        notificationError.message
-      );
+      console.error("Transfer notification failed");
     }
 
     // ==================================================
@@ -484,12 +445,12 @@ const transferProduct = async (req, res) => {
       {
         path: "fromUser",
         select:
-          "name email organization role walletAddress",
+          "name organization role walletAddress",
       },
       {
         path: "toUser",
         select:
-          "name email organization role walletAddress",
+          "name organization role walletAddress",
       },
     ]);
 
@@ -515,14 +476,7 @@ const transferProduct = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("=================================");
-    console.error("TRANSFER PRODUCT ERROR");
-    console.error("=================================");
-    console.error(error);
-
-    console.error("Message:", error.message);
-    console.error("Stack:", error.stack);
-
+    console.error("Product transfer failed");
     return res.status(500).json({
       success: false,
       message: "Failed to transfer product",
