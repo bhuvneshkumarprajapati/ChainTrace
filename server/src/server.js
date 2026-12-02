@@ -170,8 +170,8 @@ connectDB().then(() => {
     timer.unref();
   }
   const shutdown=createShutdown({server,disconnect:()=>mongoose.disconnect(),onDrain:()=>{draining=true;clearInterval(timer);health.stop();},emit,exit:code=>process.exit(code)});
-  process.once("SIGTERM",shutdown);
-  process.once("SIGINT",shutdown);
+  process.on("SIGTERM",shutdown);
+  process.on("SIGINT",shutdown);
   server.on("error",()=>{emit({event:"http_server_error"});void shutdown();});
 }).catch(() => {
   console.error("Server startup failed");

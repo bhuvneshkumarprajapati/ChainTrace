@@ -79,13 +79,17 @@ function configuredRpcProbe(env=process.env){
 function createShutdown({server,disconnect,onDrain=()=>{},emit=()=>{},exit,deadlineMs=10000}){
  let pending,finished=false;
  const log=event=>{try{emit({event});}catch{}};
- const done=code=>{if(finished)return;finished=true;clearTimeout(timer);exit(code);};
- let timer;
+ const done=code=>{if(finished)return;finished=true;clearTimeout(timer);clearInterval(idleSweep);exit(code);};
+ let timer,idleSweep;
  return function shutdown(){
   if(pending)return pending;
   pending=Promise.resolve().then(async()=>{
    log("shutdown_started");timer=setTimeout(()=>{log("shutdown_deadline");try{server.closeAllConnections();}finally{done(1);}},deadlineMs);
-   try{onDrain();await new Promise((resolve,reject)=>{server.close(error=>error?reject(error):resolve());server.closeIdleConnections?.();});
+   try{onDrain();await new Promise((resolve,reject)=>{server.close(error=>error?reject(error):resolve());server.closeIdleConnections?.();
+    // An in-flight keepalive socket can become idle only after close() starts.
+    // Reap newly idle connections without destroying active requests.
+    idleSweep=setInterval(()=>server.closeIdleConnections?.(),25);
+   });clearInterval(idleSweep);
     if(finished)return;await disconnect();if(finished)return;log("shutdown_complete");done(0);
    }catch{log("shutdown_failed");done(1);}
   });
