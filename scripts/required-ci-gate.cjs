@@ -14,7 +14,7 @@ function candidate(env,event,actual,parents){
  if(env.GITHUB_EVENT_NAME==="pull_request"){
   const p=event.pull_request,n=event.number;
   requireCondition(Number.isSafeInteger(n)&&n>0&&env.GITHUB_REF==="refs/pull/"+n+"/merge","Not a prospective PR merge ref");
-  const stacked=(p?.base?.ref==="feat/required-ci-merge-gate"&&p.base.sha==="46c48831d50f3a04d2d01549988b61d53367e5ce")||(p?.base?.ref==="feat/operational-api-hardening"&&p.base.sha==="03e88b6ff9fafd512e65c89e8f2cda0810f7d458")||(p?.base?.ref==="feat/api-authorization-event-integrity"&&p.base.sha==="63bc6e847a7169ee2526872a18ce95b25219a6fa")||(p?.base?.ref==="feat/database-cursor-pagination"&&p.base.sha==="fa4457c77f0d6784e5adb7cea33848aeaff4bb59");
+  const stacked=(p?.base?.ref==="feat/required-ci-merge-gate"&&p.base.sha==="46c48831d50f3a04d2d01549988b61d53367e5ce")||(p?.base?.ref==="feat/operational-api-hardening"&&p.base.sha==="03e88b6ff9fafd512e65c89e8f2cda0810f7d458")||(p?.base?.ref==="feat/api-authorization-event-integrity"&&p.base.sha==="63bc6e847a7169ee2526872a18ce95b25219a6fa")||(p?.base?.ref==="feat/database-cursor-pagination"&&p.base.sha==="fa4457c77f0d6784e5adb7cea33848aeaff4bb59")||(p?.base?.ref==="feat/operational-monitoring-reliability"&&p.base.sha==="fac9798d44e2d63d984805401b58c83a24f2c762");
   requireCondition(p&&(p.base?.ref==="main"||stacked)&&validSha(p.base.sha)&&validSha(p.head?.sha)&&p.base.sha!==p.head.sha,"Invalid PR base/head identity");
   requireCondition(parents.length===2&&parents[0]===p.base.sha&&parents[1]===p.head.sha,"Candidate parents do not match event base/head");
   requireCondition(actual!==p.base.sha&&actual!==p.head.sha,"Not a merge candidate");
