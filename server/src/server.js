@@ -5,6 +5,7 @@ const cors = require("cors");
 const helmet = require("helmet");
 const { requestTelemetry, apiErrorHandler, notFound } = require("./middleware/apiOperationalSafety");
 require("dotenv").config();
+const {createHealth, mongoPing, configuredRpcProbe, createMetrics, createIncidents, createShutdown} = require("./services/operationalMonitoring");
 
 const connectDB = require("./config/db");
 
@@ -18,6 +19,11 @@ const notificationRoutes = require("./routes/notificationRoutes");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const metrics=createMetrics();
+const emit=event=>console.log(JSON.stringify(event));
+const incidents=createIncidents(emit);
+const health=createHealth({database:()=>mongoPing(mongoose.connection),rpc:configuredRpcProbe(),observe:incidents.observe});
+let draining=false;
 
 // ====================
 // Database
@@ -27,7 +33,8 @@ const PORT = process.env.PORT || 5000;
 // ====================
 // Security
 // ====================
-app.use(requestTelemetry());
+app.use(requestTelemetry(event=>{metrics.record(event);emit(event);}));
+app.use((req,res,next)=>{if(!draining)return next();res.setHeader("Connection","close");return res.status(503).json({success:false,message:"Server draining"});});
 app.use(helmet());
 
 // ====================
@@ -130,12 +137,15 @@ app.get("/", (req, res) => {
   });
 });
 
-app.get("/api/health", (req, res) => {
-  const ready = mongoose.connection.readyState === 1;
+app.get("/api/health", async (req, res) => {
+  const result=await health.check();
+  const ready=!draining&&mongoose.connection.readyState===1&&result.database==="healthy";
+  res.setHeader("Cache-Control","no-store");
   res.status(ready ? 200 : 503).json({
     success: ready,
     message: ready ? "ChainTrace backend is healthy" : "Database unavailable",
     database: ready ? "connected" : "disconnected",
+    dependencies:result
   });
 });
 
@@ -150,10 +160,20 @@ app.use(apiErrorHandler);
 // Start Server
 // ====================
 connectDB().then(() => {
-  app.listen(PORT, (isolatedMode() || signedMode) ? "127.0.0.1" : "0.0.0.0", () => {
+  const server=app.listen(PORT, (isolatedMode() || signedMode) ? "127.0.0.1" : "0.0.0.0", () => {
     console.log("ChainTrace server running on port " + PORT);
   });
-}).catch((error) => {
-  console.error("Server startup failed:", error.message);
+  // Default-off periodic monitoring; no alert delivery or signer access.
+  let timer;
+  if(process.env.CHAINTRACE_MONITORING_ENABLED==="true"){
+    timer=setInterval(()=>{void health.check();emit({event:"api_metrics",...metrics.snapshot()});},30000);
+    timer.unref();
+  }
+  const shutdown=createShutdown({server,disconnect:()=>mongoose.disconnect(),onDrain:()=>{draining=true;clearInterval(timer);health.stop();},emit,exit:code=>process.exit(code)});
+  process.once("SIGTERM",shutdown);
+  process.once("SIGINT",shutdown);
+  server.on("error",()=>{emit({event:"http_server_error"});void shutdown();});
+}).catch(() => {
+  console.error("Server startup failed");
   process.exit(1);
 });

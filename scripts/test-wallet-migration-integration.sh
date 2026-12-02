@@ -92,6 +92,7 @@ elif [[ "${1:-}" == pilot || "${1:-}" == cutover ]]; then
 elif [[ "${1:-}" == backup ]]; then
   env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_BACKUP_CONTAINER="$mongo_id" CHAINTRACE_BACKUP_NONCE="$fixture_nonce" CHAINTRACE_RESTORE_CONTAINER="$restore_id" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node "server/tests/$test_file"
   env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_PERF_CONTAINER="$mongo_id" CHAINTRACE_PERF_NONCE="$fixture_nonce" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node server/tests/queryPerformance.integration.test.js
+  env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 CHAINTRACE_RELIABILITY_CONTAINER="$mongo_id" CHAINTRACE_RELIABILITY_NONCE="$fixture_nonce" CHAINTRACE_EVIDENCE_COMMIT="$fixture_commit" node server/tests/operationalReliability.integration.test.js
 else
   env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test CHAINTRACE_DISPOSABLE_FIXTURE=1 node "server/tests/$test_file"
 fi
