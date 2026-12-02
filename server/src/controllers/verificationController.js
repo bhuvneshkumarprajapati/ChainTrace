@@ -1,3 +1,4 @@
+const {pageList, pageError} = require("../services/cursorPagination");
 
 const Product = require("../models/Product");
 const SupplyChainEvent = require("../models/SupplyChainEvent");
@@ -392,8 +393,9 @@ const getVerificationHistory = async (req, res) => {
     const { productId } = req.query;
     const query = {};
 
-    if (productId) {
-      const normalizedProductId = String(productId)
+    if (productId !== undefined) {
+      if(typeof productId!=="string" || !productId.trim() || productId.length>256) return res.status(400).json({success:false,message:"Invalid product ID filter"});
+      const normalizedProductId = productId
         .trim()
         .toUpperCase();
 
@@ -411,23 +413,18 @@ const getVerificationHistory = async (req, res) => {
       query.product = product._id;
     }
 
-    const verifications = await Verification.find(query)
-      .populate(
-        "product",
-        "productId name category status manufacturer currentOwner"
-      )
-      .populate(
-        "verifiedBy",
-        "name email organization role"
-      )
-      .sort({ createdAt: -1 });
+    const {items:verifications,page} = await pageList(Verification, req.query, "verification:"+(query.product?String(query.product):"all"), query, q=>q
+      .populate("product", "productId name category status manufacturer currentOwner")
+      .populate("verifiedBy", "name email organization role"));
 
     return res.status(200).json({
       success: true,
       count: verifications.length,
       verifications,
+      page,
     });
   } catch (error) {
+    if(pageError(error,res)) return;
     console.error(
       "Get verification history error:",
       error
