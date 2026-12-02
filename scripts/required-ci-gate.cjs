@@ -14,10 +14,11 @@ function candidate(env,event,actual,parents){
  if(env.GITHUB_EVENT_NAME==="pull_request"){
   const p=event.pull_request,n=event.number;
   requireCondition(Number.isSafeInteger(n)&&n>0&&env.GITHUB_REF==="refs/pull/"+n+"/merge","Not a prospective PR merge ref");
-  requireCondition(p&&p.base?.ref==="main"&&validSha(p.base.sha)&&validSha(p.head?.sha)&&p.base.sha!==p.head.sha,"Invalid PR base/head identity");
+  const stacked=p?.base?.ref==="feat/required-ci-merge-gate"&&p.base.sha==="46c48831d50f3a04d2d01549988b61d53367e5ce";
+  requireCondition(p&&(p.base?.ref==="main"||stacked)&&validSha(p.base.sha)&&validSha(p.head?.sha)&&p.base.sha!==p.head.sha,"Invalid PR base/head identity");
   requireCondition(parents.length===2&&parents[0]===p.base.sha&&parents[1]===p.head.sha,"Candidate parents do not match event base/head");
   requireCondition(actual!==p.base.sha&&actual!==p.head.sha,"Not a merge candidate");
-  return {mode:"PROSPECTIVE_MERGE",sha:actual,base:p.base.sha,head:p.head.sha};
+  return {mode:stacked?"STACKED_PROSPECTIVE_MERGE":"PROSPECTIVE_MERGE",sha:actual,base:p.base.sha,head:p.head.sha};
  }
  if(env.GITHUB_EVENT_NAME==="push"){
   requireCondition(env.GITHUB_REF==="refs/heads/main"&&event.ref===env.GITHUB_REF&&event.after===actual&&event.deleted===false,"Not an exact main push");

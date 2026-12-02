@@ -89,7 +89,6 @@ const createSupplyChainEvent = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to create supply-chain event",
-      error: error.message,
     });
   }
 };
@@ -178,7 +177,6 @@ const getProductHistory = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to fetch supply-chain history",
-      error: error.message,
     });
   }
 };
@@ -224,7 +222,6 @@ const getRecentActivity = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to fetch recent blockchain activity",
-      error: error.message,
     });
   }
 };
