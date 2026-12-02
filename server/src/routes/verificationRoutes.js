@@ -9,15 +9,16 @@ const {
 } = require("../controllers/verificationController");
 
 const router = express.Router();
+const {verificationGuard} = require("../services/apiEventPolicy");
 
 // ==========================================
 // VERIFY PRODUCT
 // ==========================================
 
-// Logged-in users can verify products
+// Public QR/manual lookup remains available with bounded per-process admission.
 router.post(
   "/",
-  verifyProduct
+  verificationGuard(verifyProduct)
 );
 
 // ==========================================

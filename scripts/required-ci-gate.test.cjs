@@ -24,3 +24,5 @@ test("workflow binds every mandatory job to candidate, and aggregate always depe
 });
 
 test("only the pinned review stack base is accepted, separately labeled",()=>{const b="46c48831d50f3a04d2d01549988b61d53367e5ce",p={...event,pull_request:{...event.pull_request,base:{ref:"feat/required-ci-merge-gate",sha:b}}};assert.equal(candidate(env,p,sha,[b,head]).mode,"STACKED_PROSPECTIVE_MERGE");assert.throws(()=>candidate(env,{...p,pull_request:{...p.pull_request,base:{ref:"feat/required-ci-merge-gate",sha:base}}},sha,[base,head]));});
+
+test("PR24 stack must bind exact PR23 head",()=>{const b="03e88b6ff9fafd512e65c89e8f2cda0810f7d458",p={...event,pull_request:{...event.pull_request,base:{ref:"feat/operational-api-hardening",sha:b}}};assert.equal(candidate(env,p,sha,[b,head]).mode,"STACKED_PROSPECTIVE_MERGE");assert.throws(()=>candidate(env,{...p,pull_request:{...p.pull_request,base:{ref:"feat/operational-api-hardening",sha:base}}},sha,[base,head]));});

@@ -16,15 +16,25 @@ function matches(i,tx) {
  normalize(tx.to)===i.contract && tx.nonce===i.nonce && tx.value===0n && tx.data===i.data && i.data===dataFor(i));}catch{return false;}
 }
 function receiptMatches(i,tx,r,block,tip) {
- if(!matches(i,tx)||!r||r.status!==1||r.hash!==tx.hash||r.blockHash!==block?.hash||r.blockNumber!==block?.number||
- r.blockNumber<=i.preparedBlock||tip-r.blockNumber+1<2)return false;
- const topic=keccak256(toUtf8Bytes(i.productId));
- return r.logs.some(l=>{
-  if(normalize(l.address)!==i.contract||l.topics[1]!==topic||l.topics[2]!==zeroPadValue(i.source,32))return false;
-  if(i.kind==="TRANSFER_PRODUCT")return l.topics[0]===iface.getEvent("ProductTransferred").topicHash&&l.topics[3]===zeroPadValue(i.destination,32);
-  if(l.topics[0]!==iface.getEvent("ProductRegistered").topicHash)return false;
-  try{return iface.parseLog(l).args.productHash===i.productHash;}catch{return false;}
- });
+ try {
+  if(!["REGISTER_PRODUCT","TRANSFER_PRODUCT"].includes(i.kind)||!matches(i,tx)||!r||r.status!==1||
+   !/^0x[0-9a-f]{64}$/i.test(tx.hash)||r.hash!==tx.hash||r.blockHash!==block?.hash||
+   !/^0x[0-9a-f]{64}$/i.test(block?.hash)||r.blockNumber!==block?.number||
+   tx.blockHash!==r.blockHash||tx.blockNumber!==r.blockNumber||
+   !Number.isSafeInteger(r.blockNumber)||!Number.isSafeInteger(i.preparedBlock)||
+   !Number.isSafeInteger(tip)||!Number.isSafeInteger(block.timestamp)||block.timestamp<0||
+   r.blockNumber<=i.preparedBlock||tip-r.blockNumber+1<2||!Array.isArray(r.logs))return false;
+  const name=i.kind==="TRANSFER_PRODUCT"?"ProductTransferred":"ProductRegistered";
+  const relevant=r.logs.filter(l=>normalize(l.address)===i.contract&&l.topics?.[0]===iface.getEvent(name).topicHash);
+  if(relevant.length!==1)return false;
+  const l=relevant[0];
+  if(l.removed!==false||l.transactionHash!==tx.hash||l.blockHash!==r.blockHash||l.blockNumber!==r.blockNumber||
+   !Number.isSafeInteger(l.index)||l.index<0||l.topics.length!==(i.kind==="TRANSFER_PRODUCT"?4:3)||
+   l.topics[1]!==keccak256(toUtf8Bytes(i.productId))||l.topics[2]!==zeroPadValue(i.source,32))return false;
+  const parsed=iface.parseLog(l);
+  if(!parsed||parsed.name!==name||parsed.args.timestamp!==BigInt(block.timestamp))return false;
+  return i.kind==="TRANSFER_PRODUCT"?l.topics[3]===zeroPadValue(i.destination,32):parsed.args.productHash===i.productHash;
+ }catch{return false;}
 }
 async function openChain(c){
  const req=new FetchRequest(c.url);req.timeout=10000;
@@ -56,7 +66,9 @@ async function openChain(c){
    const tip=await provider.getBlock("latest");
    if(!tip||(!c.pilot&&tip.number-r.blockNumber+1<2))return {state:"SUBMITTED"};
    const b=await provider.getBlock(r.blockNumber);
-   if(r.hash!==hash||r.blockHash!==b?.hash||r.blockNumber!==b?.number||r.blockNumber<=i.preparedBlock)throw Error("Noncanonical receipt");
+   if(r.hash!==hash||r.blockHash!==b?.hash||r.blockNumber!==b?.number||r.blockNumber<=i.preparedBlock||tx.blockHash!==r.blockHash||tx.blockNumber!==r.blockNumber||![0,1].includes(r.status))throw Error("Noncanonical receipt");
+   const canonicalBlock=await provider.getBlock(r.blockNumber,true);
+   if(!canonicalBlock||canonicalBlock.hash!==r.blockHash||canonicalBlock.transactions.filter(x=>x===hash).length!==1||keccak256(await provider.getCode(c.contract,r.blockNumber))!==c.codeHash)throw Error("Receipt inclusion or contract identity mismatch");
    let pilotEvidence={};
    if(c.pilot){
     if(!Number.isSafeInteger(b.timestamp)||b.timestamp<0||tip.number<r.blockNumber||tx.blockHash!==r.blockHash||tx.blockNumber!==r.blockNumber||keccak256(await provider.getCode(c.contract,i.preparedBlock))!==c.codeHash||keccak256(await provider.getCode(c.contract,tip.number))!==c.codeHash)throw Error("Pilot chain pin changed");

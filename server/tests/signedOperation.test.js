@@ -6,10 +6,14 @@ async function main(){
  const source=Wallet.createRandom().address.toLowerCase(),destination=Wallet.createRandom().address.toLowerCase(),contract=Wallet.createRandom().address.toLowerCase();
  const i={_id:"fixture",kind:"TRANSFER_PRODUCT",chainId:31337,source,destination,contract,nonce:2,productId:"A",details:{location:"",description:"test"},preparedBlock:10};
  i.data=dataFor(i);
- const tx={chainId:31337n,from:source,to:contract,nonce:2,value:0n,data:i.data,hash:"0x"+"a".repeat(64)};
+ const tx={chainId:31337n,from:source,to:contract,nonce:2,value:0n,data:i.data,hash:"0x"+"a".repeat(64),blockNumber:11,blockHash:"0x"+"b".repeat(64)};
  assert(matches(i,tx));assert(!matches(i,{...tx,nonce:3}));assert(!matches(i,{...tx,from:destination}));assert(!matches(i,{...tx,chainId:1n}));
- const block={number:11,hash:"0x"+"b".repeat(64)},r={status:1,hash:tx.hash,blockNumber:11,blockHash:block.hash,logs:[{address:contract,topics:[iface.getEvent("ProductTransferred").topicHash,keccak256(toUtf8Bytes("A")),zeroPadValue(source,32),zeroPadValue(destination,32)]}]};
+ const block={number:11,hash:tx.blockHash,timestamp:123}, encoded=iface.encodeEventLog(iface.getEvent("ProductTransferred"),["A",source,destination,123]);
+ const log={address:contract,...encoded,removed:false,transactionHash:tx.hash,blockHash:block.hash,blockNumber:11,index:0},r={status:1,hash:tx.hash,blockNumber:11,blockHash:block.hash,logs:[log]};
  assert(receiptMatches(i,tx,r,block,12));assert(!receiptMatches(i,tx,r,block,11));assert(!receiptMatches(i,tx,{...r,status:0},block,12));assert(!receiptMatches(i,tx,r,{...block,hash:"changed"},12));
+ for(const bad of [{...log,removed:true},{...log,removed:undefined},{...log,transactionHash:"0x"+"d".repeat(64)},{...log,blockHash:"0x"+"d".repeat(64)},{...log,blockNumber:10},{...log,index:-1},{...log,data:"0x"},{...log,topics:[...log.topics.slice(0,3),zeroPadValue(source,32)]}])assert(!receiptMatches(i,tx,{...r,logs:[bad]},block,12));
+ assert(!receiptMatches(i,tx,{...r,logs:[log,log]},block,12));assert(!receiptMatches(i,{...tx,blockNumber:10},r,block,12));assert(!receiptMatches(i,tx,r,{...block,timestamp:124},12));
+ console.log("PASS: receipt provenance, wrong owner, duplicate event and canonical transaction regressions");
  assert(policy.allowed("REGISTER_PRODUCT","MANUFACTURER"));assert(!policy.allowed("REGISTER_PRODUCT","SUPPLIER"));assert(!policy.allowed("TRANSFER_PRODUCT","MANUFACTURER","CUSTOMER"));
  assert(!policy.enabled({NODE_ENV:"production",USER_SIGNED_OPERATIONS_ENABLED:"true"}));assert(!policy.enabled({NODE_ENV:"test",USER_SIGNED_OPERATIONS_ENABLED:"true",WALLET_MIGRATION_EXECUTION_ENABLED:"true"}));
  assert(!policy.enabled({NODE_ENV:"test",USER_SIGNED_OPERATIONS_ENABLED:"true",RENDER:"true"}));

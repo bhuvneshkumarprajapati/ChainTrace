@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "node tests/productHashService.test.js && node tests/verificationLogic.test.js && node tests/productTampering.test.js && node tests/walletProof.test.js && node tests/walletMigration.test.js && node tests/walletMigrationExecution.test.js && node tests/signedOperation.test.js && node tests/securityHardening.test.js && node tests/stagingRehearsal.test.js && node tests/activationReadiness.test.js && node tests/preproductionWallet.test.js && node tests/operationalEvidence.test.js && node tests/pilotReadiness.test.js && node tests/pilotExecution.test.js && node tests/pilotBrowserSafety.test.js && node tests/legacySignerIsolation.test.js && node tests/cutoverBrowserSafety.test.js && node --test tests/apiOperationalSafety.test.js"
+    "test": "node tests/productHashService.test.js && node tests/verificationLogic.test.js && node tests/productTampering.test.js && node tests/walletProof.test.js && node tests/walletMigration.test.js && node tests/walletMigrationExecution.test.js && node tests/signedOperation.test.js && node tests/securityHardening.test.js && node tests/stagingRehearsal.test.js && node tests/activationReadiness.test.js && node tests/preproductionWallet.test.js && node tests/operationalEvidence.test.js && node tests/pilotReadiness.test.js && node tests/pilotExecution.test.js && node tests/pilotBrowserSafety.test.js && node tests/legacySignerIsolation.test.js && node tests/cutoverBrowserSafety.test.js && node --test tests/apiOperationalSafety.test.js && node --test tests/apiEventPolicy.test.js"
   },
   "keywords": [],
   "author": "",
