@@ -1,3 +1,4 @@
+const {pageList, pageError} = require("../services/cursorPagination");
 const Product = require("../models/Product");
 const SupplyChainEvent = require("../models/SupplyChainEvent");
 const AuditLog = require("../models/AuditLog");
@@ -258,23 +259,18 @@ const createProduct = async (req, res) => {
 
 const getProducts = async (req, res) => {
   try {
-    const products = await Product.find()
-      .populate(
-        "manufacturer",
-        "name email organization"
-      )
-      .populate(
-        "currentOwner",
-        "name email organization"
-      )
-      .sort({ createdAt: -1 });
+    const {items:products,page} = await pageList(Product, req.query, "products", {}, q=>q
+      .populate("manufacturer", "name email organization")
+      .populate("currentOwner", "name email organization"));
 
     return res.status(200).json({
       success: true,
       count: products.length,
       products,
+      page,
     });
   } catch (error) {
+    if(pageError(error,res)) return;
     console.error(
       "Get products error:",
       error
