@@ -13,6 +13,9 @@ const {
   verifyProductOnBlockchain,
 } = require("../services/blockchainService");
 
+// Public response allowlist: never serialize populated user documents.
+const publicParty = (party) => party ? { name: party.name, organization: party.organization } : null;
+
 // Normalize wallet addresses before comparing them.
 const normalizeWalletAddress = (address) => {
   if (address === null || address === undefined) {
@@ -88,11 +91,11 @@ const verifyProduct = async (req, res) => {
     })
       .populate(
         "manufacturer",
-        "name email organization role walletAddress"
+        "name organization walletAddress"
       )
       .populate(
         "currentOwner",
-        "name email organization role walletAddress"
+        "name organization walletAddress"
       );
 
     // FIX: Do not create a Verification record without a product.
@@ -153,24 +156,8 @@ const verifyProduct = async (req, res) => {
       blockchainManufacturer = blockchainResult.manufacturer;
       blockchainCurrentOwner = blockchainResult.currentOwner;
 
-      console.log("=================================");
-      console.log("BLOCKCHAIN VERIFICATION");
-      console.log("=================================");
-      console.log("Product:", normalizedProductId);
-      console.log("Valid:", blockchainVerified);
-      console.log(
-        "Blockchain manufacturer:",
-        blockchainManufacturer
-      );
-      console.log(
-        "Blockchain current owner:",
-        blockchainCurrentOwner
-      );
     } catch (blockchainError) {
-      console.error(
-        "Blockchain verification failed:",
-        blockchainError.message
-      );
+      console.error("Blockchain verification failed");
 
       // Temporary RPC failures are not proof of counterfeiting.
       if (isTemporaryBlockchainError(blockchainError)) {
@@ -218,22 +205,6 @@ const verifyProduct = async (req, res) => {
 
     const ownershipValid = ownerMatch;
     const manufacturerValid = manufacturerMatch;
-
-    console.log("OWNERSHIP DEBUG:", {
-      productId: normalizedProductId,
-      mongoOwnerWallet,
-      blockchainOwnerWallet,
-      ownerMatch,
-      ownershipValid,
-    });
-
-    console.log("MANUFACTURER DEBUG:", {
-      productId: normalizedProductId,
-      mongoManufacturerWallet,
-      blockchainManufacturerWallet,
-      manufacturerMatch,
-      manufacturerValid,
-    });
 
     // VERIFICATION RESULT
     let verificationResult = "AUTHENTIC";
@@ -346,8 +317,8 @@ const verifyProduct = async (req, res) => {
         description: product.description,
         category: product.category,
         status: product.status,
-        manufacturer: product.manufacturer,
-        currentOwner: product.currentOwner,
+        manufacturer: publicParty(product.manufacturer),
+        currentOwner: publicParty(product.currentOwner),
         location: product.location,
         blockchainNetwork: product.blockchainNetwork,
         blockchainTxHash: product.blockchainTxHash,
@@ -362,23 +333,14 @@ const verifyProduct = async (req, res) => {
         manufacturerValid,
         blockchainManufacturer,
         blockchainCurrentOwner,
-        mongoOwnerWallet,
-        blockchainOwnerWallet,
-        mongoManufacturerWallet,
-        blockchainManufacturerWallet,
         ownerMatch,
         manufacturerMatch,
       },
 
-      verification,
+      verification: { createdAt: verification.createdAt },
     });
   } catch (error) {
-    console.error("=================================");
-    console.error("VERIFY PRODUCT ERROR");
-    console.error("=================================");
-    console.error(error);
-    console.error("Message:", error.message);
-    console.error("Stack:", error.stack);
+    console.error("Public verification failed");
 
     return res.status(500).json({
       success: false,
