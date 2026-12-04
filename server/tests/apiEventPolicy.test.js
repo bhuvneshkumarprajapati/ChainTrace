@@ -53,6 +53,13 @@ test("public verification preserves proof and display fields without leaking per
  const invoke=async()=>{const res={status(n){this.code=n;return this;},json(v){this.body=v;return this;}};await verifyProduct({body:{productId:"CT-1",scannedHash:"CT-1"},ip:"192.0.2.55"},res);return res;};
  const result=await invoke();assert.equal(result.code,200);assert.equal(result.body.result,"AUTHENTIC");assert.equal(result.body.proof.ownershipValid,true);assert.equal(result.body.proof.blockchainCurrentOwner,wallet);assert.deepEqual(result.body.product.manufacturer,{name:"Fixture",organization:"Fixture Org"});assert.deepEqual(result.body.product.currentOwner,result.body.product.manufacturer);assert.deepEqual(result.body.verification,{createdAt});
  assert(selections.every(s=>!s.includes("email")));const encoded=JSON.stringify(result.body);for(const value of ["private@example.invalid","192.0.2.55","private-field","private-record","ipAddress","mongoOwnerWallet","mongoManufacturerWallet"])assert(!encoded.includes(value));
+ const originalHash=product.productHash;
+ product.productHash="hash_ct_demo";const demo=await invoke();assert.equal(demo.body.result,"WARNING");assert.equal(demo.body.proof.hashMatches,false);product.productHash=originalHash;
+ const zero="0x"+"0".repeat(40);party.walletAddress=zero;
+ chain.verifyProductOnBlockchain=async()=>({valid:true,manufacturer:zero,currentOwner:zero});
+ delete require.cache[controllerPath];const zeroVerify=require(controllerPath).verifyProduct;
+ const zeroResponse={status(n){this.code=n;return this;},json(v){this.body=v;return this;}};
+ await zeroVerify({body:{productId:"CT-1"}},zeroResponse);assert.equal(zeroResponse.body.result,"WARNING");assert.equal(zeroResponse.body.proof.blockchainVerified,false);assert.equal(zeroResponse.body.proof.ownershipValid,false);assert.equal(zeroResponse.body.proof.manufacturerValid,false);party.walletAddress=wallet;
  chain.verifyProductOnBlockchain=old.verify; // controller uses the original captured mock; reload for the error scenario.
  chain.verifyProductOnBlockchain=async()=>{throw Error("private-rpc-secret timeout");};delete require.cache[controllerPath];const failing=require(controllerPath).verifyProduct;
  const res={status(n){this.code=n;return this;},json(v){this.body=v;return this;}};await failing({body:{productId:"CT-1"}},res);assert.equal(res.code,503);assert(!JSON.stringify(res.body).includes("private-rpc-secret"));assert(!JSON.stringify(logs).includes("private-rpc-secret"));assert(!JSON.stringify(logs).includes(wallet));

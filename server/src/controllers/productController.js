@@ -4,6 +4,7 @@ const SupplyChainEvent = require("../models/SupplyChainEvent");
 const AuditLog = require("../models/AuditLog");
 const Notification = require("../models/Notification");
 const { generateProductHash } = require("../services/productHashService");
+const { normalizeRegistration } = require("../services/registrationIntegrity");
 
 const {
   registerProductOnBlockchain,
@@ -16,37 +17,13 @@ const {
 
 const createProduct = async (req, res) => {
   try {
-    const {
-      productId,
-      name,
-      description,
-      category,
-      location,
-      // Hash is generated from product details below
-      ipfsHash,
-      blockchainNetwork,
-      qrCode,
-    } = req.body;
-
-    // Required fields
-    if (!productId || !name || !category) {
-      return res.status(400).json({
-        success: false,
-        message:
-          "Product ID, name and category are required",
-      });
+    const fields = normalizeRegistration(req.body);
+    if (!fields) {
+      return res.status(400).json({ success: false, message: "Valid product ID, name and category are required; product fields must be text" });
     }
-
-    const normalizedProductId = productId.trim().toUpperCase();
-
-    const generatedProductHash = generateProductHash({
-      productId: normalizedProductId,
-      name,
-      description,
-      category,
-      location,
-      ipfsHash,
-    });
+    const { productId: normalizedProductId, name, description, category, location, ipfsHash } = fields;
+    const { blockchainNetwork, qrCode } = req.body;
+    const generatedProductHash = generateProductHash(fields);
 
     // Check duplicate Product ID in MongoDB
     const existingProduct = await Product.findOne({
@@ -89,7 +66,8 @@ const createProduct = async (req, res) => {
     const blockchainResult =
       await registerProductOnBlockchain(
         normalizedProductId,
-        generatedProductHash
+        generatedProductHash,
+        req.user?.walletAddress
       );
 
     console.log(
@@ -133,8 +111,7 @@ const createProduct = async (req, res) => {
         product: product._id,
         eventType: "MANUFACTURED",
         fromUser: req.user._id,
-        location:
-          location || req.user.organization,
+        location, // Preserve the exact registration location used in the hash.
 
         description:
           `Product ${product.productId} manufactured and registered on ChainTrace blockchain.`,
@@ -238,6 +215,9 @@ const createProduct = async (req, res) => {
       supplyChainEvent,
     });
   } catch (error) {
+    if (error?.code === "REGISTRATION_SIGNER_MISMATCH") {
+      return res.status(409).json({ success: false, message: "Registration blocked: manufacturer wallet does not match the configured signer" });
+    }
     console.error("=================================");
     console.error("CREATE PRODUCT ERROR");
     console.error("=================================");

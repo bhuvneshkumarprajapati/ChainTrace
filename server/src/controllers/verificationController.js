@@ -16,15 +16,7 @@ const {
 // Public response allowlist: never serialize populated user documents.
 const publicParty = (party) => party ? { name: party.name, organization: party.organization } : null;
 
-// Normalize wallet addresses before comparing them.
-const normalizeWalletAddress = (address) => {
-  if (address === null || address === undefined) {
-    return null;
-  }
-
-  const normalized = String(address).trim().toLowerCase();
-  return normalized || null;
-};
+const { canonicalHash, normalizedWallet: normalizeWalletAddress } = require("../services/registrationIntegrity");
 
 // Identify temporary blockchain RPC/provider errors.
 const isTemporaryBlockchainError = (error) => {
@@ -137,7 +129,7 @@ const verifyProduct = async (req, res) => {
     });
 
     const hashMatches =
-      recalculatedProductHash.toLowerCase() ===
+      canonicalHash(product.productHash) && recalculatedProductHash.toLowerCase() ===
       String(product.productHash || "").toLowerCase();
 
     // REAL BLOCKCHAIN VERIFICATION
@@ -152,7 +144,7 @@ const verifyProduct = async (req, res) => {
           recalculatedProductHash
         );
 
-      blockchainVerified = Boolean(blockchainResult.valid);
+      blockchainVerified = blockchainResult.valid === true && Boolean(normalizeWalletAddress(blockchainResult.manufacturer) && normalizeWalletAddress(blockchainResult.currentOwner));
       blockchainManufacturer = blockchainResult.manufacturer;
       blockchainCurrentOwner = blockchainResult.currentOwner;
 
@@ -254,8 +246,11 @@ const verifyProduct = async (req, res) => {
       "Product record, QR data, blockchain proof, manufacturer and ownership matched.";
 
     if (verificationResult !== "AUTHENTIC") {
-      verificationNotes =
-        "Product verification requires additional review because one or more verification checks failed.";
+      verificationNotes = !canonicalHash(product.productHash)
+        ? "Stored product hash is noncanonical; original registration evidence must be reconciled."
+        : !normalizeWalletAddress(blockchainManufacturer) || !normalizeWalletAddress(blockchainCurrentOwner)
+          ? "On-chain registration or ownership evidence is missing; reconciliation required."
+          : "Product verification requires additional review because one or more verification checks failed.";
     }
 
     // SAVE VERIFICATION
