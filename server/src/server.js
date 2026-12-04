@@ -3,8 +3,9 @@ const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
 const helmet = require("helmet");
-const morgan = require("morgan");
+const { requestTelemetry, apiErrorHandler, notFound } = require("./middleware/apiOperationalSafety");
 require("dotenv").config();
+const {createHealth, mongoPing, configuredRpcProbe, createMetrics, createIncidents, createShutdown} = require("./services/operationalMonitoring");
 
 const connectDB = require("./config/db");
 
@@ -18,6 +19,11 @@ const notificationRoutes = require("./routes/notificationRoutes");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const metrics=createMetrics();
+const emit=event=>console.log(JSON.stringify(event));
+const incidents=createIncidents(emit);
+const health=createHealth({database:()=>mongoPing(mongoose.connection),rpc:configuredRpcProbe(),observe:incidents.observe});
+let draining=false;
 
 // ====================
 // Database
@@ -27,6 +33,8 @@ const PORT = process.env.PORT || 5000;
 // ====================
 // Security
 // ====================
+app.use(requestTelemetry(event=>{metrics.record(event);emit(event);}));
+app.use((req,res,next)=>{if(!draining)return next();res.setHeader("Connection","close");return res.status(503).json({success:false,message:"Server draining"});});
 app.use(helmet());
 
 // ====================
@@ -68,9 +76,9 @@ app.use(
         return callback(null, true);
       }
 
-      console.warn("Blocked by CORS:", origin);
-
-      return callback(new Error("Origin not allowed by CORS"));
+      const error = new Error("Origin not allowed by CORS");
+      error.code = "CHAINTRACE_CORS_DENIED";
+      return callback(error);
     },
     credentials: true,
   })
@@ -79,13 +87,13 @@ app.use(
 // ====================
 // Body Parser
 // ====================
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "100kb" }));
+app.use(express.urlencoded({ extended: true, limit: "100kb", parameterLimit: 1000 }));
 
 // ====================
 // Logger
 // ====================
-app.use(morgan("dev"));
+// Request telemetry is installed before CORS and body parsing.
 
 // ====================
 // API Routes
@@ -129,52 +137,43 @@ app.get("/", (req, res) => {
   });
 });
 
-app.get("/api/health", (req, res) => {
-  const ready = mongoose.connection.readyState === 1;
+app.get("/api/health", async (req, res) => {
+  const result=await health.check();
+  const ready=!draining&&mongoose.connection.readyState===1&&result.database==="healthy";
+  res.setHeader("Cache-Control","no-store");
   res.status(ready ? 200 : 503).json({
     success: ready,
     message: ready ? "ChainTrace backend is healthy" : "Database unavailable",
     database: ready ? "connected" : "disconnected",
+    dependencies:result
   });
 });
 
 // ====================
 // 404 Handler
 // ====================
-app.use((req, res) => {
-  res.status(404).json({
-    success: false,
-    message: "Route not found: " + req.originalUrl,
-  });
-});
+app.use(notFound);
 
-// ====================
-// Error Handler
-// ====================
-app.use((err, req, res, next) => {
-  if (err.message === "Origin not allowed by CORS") {
-    return res.status(403).json({
-      success: false,
-      message: "Origin not allowed by CORS",
-    });
-  }
-
-  console.error("Server error:", err.message);
-
-  return res.status(500).json({
-    success: false,
-    message: "Internal server error",
-  });
-});
+app.use(apiErrorHandler);
 
 // ====================
 // Start Server
 // ====================
 connectDB().then(() => {
-  app.listen(PORT, (isolatedMode() || signedMode) ? "127.0.0.1" : "0.0.0.0", () => {
+  const server=app.listen(PORT, (isolatedMode() || signedMode) ? "127.0.0.1" : "0.0.0.0", () => {
     console.log("ChainTrace server running on port " + PORT);
   });
-}).catch((error) => {
-  console.error("Server startup failed:", error.message);
+  // Default-off periodic monitoring; no alert delivery or signer access.
+  let timer;
+  if(process.env.CHAINTRACE_MONITORING_ENABLED==="true"){
+    timer=setInterval(()=>{void health.check();emit({event:"api_metrics",...metrics.snapshot()});},30000);
+    timer.unref();
+  }
+  const shutdown=createShutdown({server,disconnect:()=>mongoose.disconnect(),onDrain:()=>{draining=true;clearInterval(timer);health.stop();},emit,exit:code=>process.exit(code)});
+  process.on("SIGTERM",shutdown);
+  process.on("SIGINT",shutdown);
+  server.on("error",()=>{emit({event:"http_server_error"});void shutdown();});
+}).catch(() => {
+  console.error("Server startup failed");
   process.exit(1);
 });

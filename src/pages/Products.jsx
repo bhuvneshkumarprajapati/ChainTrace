@@ -1,3 +1,4 @@
+import CursorPageControls from "../components/CursorPageControls";
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
@@ -63,6 +64,7 @@ const filters = [
 
 function Products() {
   const [products, setProducts] = useState([]);
+  const [page, setPage] = useState(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("ALL");
   const [loading, setLoading] = useState(true);
@@ -71,17 +73,17 @@ function Products() {
   // ==========================================
   // FETCH PRODUCTS
   // ==========================================
-  useEffect(() => {
-    const fetchProducts = async () => {
+  const fetchProducts = async (cursor) => {
       try {
         setLoading(true);
         setError("");
 
-        const response = await api.get("/products");
+        const response = await api.get("/products", {params:cursor?{cursor}:undefined});
 
         setProducts(response.data.products || []);
+        setPage(response.data.page || null);
       } catch (err) {
-        console.error("Products fetch error:", err);
+        console.error("Products fetch error");
 
         setError(
           err.response?.data?.message ||
@@ -90,10 +92,8 @@ function Products() {
       } finally {
         setLoading(false);
       }
-    };
-
-    fetchProducts();
-  }, []);
+  };
+  useEffect(() => {fetchProducts();}, []);
 
   // ==========================================
   // FILTER PRODUCTS
@@ -277,7 +277,7 @@ function Products() {
               <div className="grid grid-cols-3 border border-white/10 bg-[#081014]">
 
                 <Stat
-                  label="Total"
+                  label="This page"
                   value={products.length}
                 />
 
@@ -366,7 +366,7 @@ function Products() {
                 {filteredProducts.length !== 1
                   ? "s"
                   : ""}{" "}
-                found
+                found on this page
               </div>
 
               {(search || filter !== "ALL") && (
@@ -479,6 +479,8 @@ function Products() {
 
               </div>
             )}
+
+          <CursorPageControls page={page} busy={loading} onPage={fetchProducts} />
 
           {/* ==========================================
               PRODUCT GRID

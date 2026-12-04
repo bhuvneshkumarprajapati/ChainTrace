@@ -3,6 +3,7 @@ const Product = require("../models/Product");
 const User = require("../models/User");
 const AuditLog = require("../models/AuditLog");
 const Notification = require("../models/Notification");
+const {validTransfer, ownsProduct} = require("../services/apiEventPolicy");
 
 const {
   transferProductOnBlockchain,
@@ -25,74 +26,13 @@ const allowedNextRoles = {
 // CREATE SUPPLY CHAIN EVENT
 // ======================================================
 
-const createSupplyChainEvent = async (req, res) => {
-  try {
-    const {
-      productId,
-      eventType,
-      location,
-      description,
-      blockchainTxHash,
-      toUser,
-    } = req.body;
-
-    if (!productId || !eventType) {
-      return res.status(400).json({
-        success: false,
-        message: "productId and eventType are required",
-      });
-    }
-
-    const product = await Product.findOne({
-      productId: productId.toUpperCase(),
-    });
-
-    if (!product) {
-      return res.status(404).json({
-        success: false,
-        message: "Product not found",
-      });
-    }
-
-    const event = await SupplyChainEvent.create({
-      product: product._id,
-      eventType,
-      fromUser: req.user._id,
-      toUser: toUser || undefined,
-      location: location || product.location,
-      description,
-      blockchainTxHash: blockchainTxHash || "",
-    });
-
-    await event.populate([
-      {
-        path: "fromUser",
-        select: "name email organization role walletAddress",
-      },
-      {
-        path: "toUser",
-        select: "name email organization role walletAddress",
-      },
-    ]);
-
-    return res.status(201).json({
-      success: true,
-      message: "Supply-chain event created successfully",
-      event,
-    });
-  } catch (error) {
-    console.error("=================================");
-    console.error("CREATE SUPPLY CHAIN EVENT ERROR");
-    console.error("=================================");
-    console.error(error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to create supply-chain event",
-      error: error.message,
-    });
-  }
-};
+// No client-supplied transaction or event claim is authoritative. Retire this
+// unused generic write path rather than create a second receipt ingestion path.
+const createSupplyChainEvent = async (req, res) => res.status(403).json({
+  success: false,
+  code: "UNVERIFIED_EVENT_CREATION_DISABLED",
+  message: "Direct event creation is disabled. Use the authorized product operation."
+});
 
 // ======================================================
 // GET PRODUCT HISTORY
@@ -123,11 +63,11 @@ const getProductHistory = async (req, res) => {
     })
       .populate(
         "fromUser",
-        "name email organization role walletAddress"
+        "name organization role walletAddress"
       )
       .populate(
         "toUser",
-        "name email organization role walletAddress"
+        "name organization role walletAddress"
       )
       .sort({ timestamp: 1 });
 
@@ -144,12 +84,9 @@ const getProductHistory = async (req, res) => {
 
       blockchainHistoryAvailable = true;
     } catch (blockchainError) {
-      blockchainHistoryError = blockchainError.message;
+      blockchainHistoryError = "Blockchain history temporarily unavailable";
 
-      console.error(
-        `Blockchain history unavailable for ${normalizedProductId}:`,
-        blockchainError.message
-      );
+      console.error("Blockchain history unavailable");
     }
 
     return res.status(200).json({
@@ -170,15 +107,10 @@ const getProductHistory = async (req, res) => {
       blockchainHistoryError,
     });
   } catch (error) {
-    console.error("=================================");
-    console.error("GET SUPPLY CHAIN HISTORY ERROR");
-    console.error("=================================");
-    console.error(error);
-
+    console.error("Supply chain history failed");
     return res.status(500).json({
       success: false,
       message: "Failed to fetch supply-chain history",
-      error: error.message,
     });
   }
 };
@@ -201,11 +133,11 @@ const getRecentActivity = async (req, res) => {
       )
       .populate(
         "fromUser",
-        "name email organization role walletAddress"
+        "name organization role walletAddress"
       )
       .populate(
         "toUser",
-        "name email organization role walletAddress"
+        "name organization role walletAddress"
       )
       .sort({ timestamp: -1 })
       .limit(10);
@@ -216,15 +148,10 @@ const getRecentActivity = async (req, res) => {
       events,
     });
   } catch (error) {
-    console.error("=================================");
-    console.error("GET RECENT ACTIVITY ERROR");
-    console.error("=================================");
-    console.error(error);
-
+    console.error("Recent activity failed");
     return res.status(500).json({
       success: false,
       message: "Failed to fetch recent blockchain activity",
-      error: error.message,
     });
   }
 };
@@ -240,16 +167,13 @@ const transferProduct = async (req, res) => {
       toUser,
       location,
       description,
-    } = req.body;
+    } = req.body || {};
 
-    // ==================================================
-    // VALIDATE INPUT
-    // ==================================================
-
-    if (!productId || !toUser) {
+    // Validate before queries or signing.
+    if (!validTransfer(req.body)) {
       return res.status(400).json({
         success: false,
-        message: "productId and receiver user ID are required",
+        message: "Valid product ID, receiver user ID and transfer details are required",
       });
     }
 
@@ -258,7 +182,7 @@ const transferProduct = async (req, res) => {
     // ==================================================
 
     const product = await Product.findOne({
-      productId: productId.toUpperCase(),
+      productId: productId.trim().toUpperCase(),
     });
 
     if (!product) {
@@ -285,11 +209,7 @@ const transferProduct = async (req, res) => {
     // CURRENT OWNER CHECK
     // ==================================================
 
-    if (
-      product.currentOwner &&
-      product.currentOwner.toString() !==
-        req.user._id.toString()
-    ) {
+    if (!ownsProduct(product, req.user)) {
       return res.status(403).json({
         success: false,
         message:
@@ -301,6 +221,9 @@ const transferProduct = async (req, res) => {
     // ROLE FLOW VALIDATION
     // ==================================================
 
+    if (String(receiver._id) === String(req.user._id)) {
+      return res.status(400).json({success:false,message:"Cannot transfer to the current owner"});
+    }
     const senderRole = req.user.role;
     const receiverRole = receiver.role;
 
@@ -381,18 +304,6 @@ const transferProduct = async (req, res) => {
     // LOG TRANSFER
     // ==================================================
 
-    console.log("=================================");
-    console.log("SUPPLY CHAIN TRANSFER");
-    console.log("=================================");
-    console.log("Product:", product.productId);
-    console.log("Sender:", req.user.email);
-    console.log("Sender Role:", senderRole);
-    console.log("Sender Wallet:", senderWalletAddress);
-    console.log("Receiver:", receiver.email);
-    console.log("Receiver Role:", receiverRole);
-    console.log("Receiver Wallet:", receiverWalletAddress);
-    console.log("=================================");
-
     // ==================================================
     // DETERMINE PRODUCT STATUS
     // ==================================================
@@ -421,10 +332,6 @@ const transferProduct = async (req, res) => {
     // BLOCKCHAIN FIRST, MONGODB SECOND
     // ==================================================
 
-    console.log(
-      `Transferring ${product.productId} on blockchain...`
-    );
-
     const blockchainResult =
       await transferProductOnBlockchain(
         product.productId,
@@ -434,8 +341,6 @@ const transferProduct = async (req, res) => {
         finalDescription
       );
 
-    console.log("Blockchain transfer successful:");
-    console.log(blockchainResult);
 
     // ==================================================
     // UPDATE PRODUCT IN MONGODB
@@ -496,14 +401,9 @@ const transferProduct = async (req, res) => {
         },
       });
 
-      console.log(
-        `Audit log created for product ${product.productId}`
-      );
+
     } catch (auditError) {
-      console.error(
-        "AUDIT LOG ERROR:",
-        auditError.message
-      );
+      console.error("Transfer audit log failed");
     }
 
     // ==================================================
@@ -531,15 +431,10 @@ const transferProduct = async (req, res) => {
         product: product._id,
       });
 
-      console.log(
-        `Notification created for ${receiver.email}`
-      );
+
     } catch (notificationError) {
       // Notification failure should not undo a successful blockchain transfer.
-      console.error(
-        "NOTIFICATION ERROR:",
-        notificationError.message
-      );
+      console.error("Transfer notification failed");
     }
 
     // ==================================================
@@ -550,12 +445,12 @@ const transferProduct = async (req, res) => {
       {
         path: "fromUser",
         select:
-          "name email organization role walletAddress",
+          "name organization role walletAddress",
       },
       {
         path: "toUser",
         select:
-          "name email organization role walletAddress",
+          "name organization role walletAddress",
       },
     ]);
 
@@ -581,14 +476,7 @@ const transferProduct = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("=================================");
-    console.error("TRANSFER PRODUCT ERROR");
-    console.error("=================================");
-    console.error(error);
-
-    console.error("Message:", error.message);
-    console.error("Stack:", error.stack);
-
+    console.error("Product transfer failed");
     return res.status(500).json({
       success: false,
       message: "Failed to transfer product",

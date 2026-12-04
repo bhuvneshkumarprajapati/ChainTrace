@@ -1,8 +1,10 @@
+const {pageList, pageError} = require("../services/cursorPagination");
 const Product = require("../models/Product");
 const SupplyChainEvent = require("../models/SupplyChainEvent");
 const AuditLog = require("../models/AuditLog");
 const Notification = require("../models/Notification");
 const { generateProductHash } = require("../services/productHashService");
+const { normalizeRegistration } = require("../services/registrationIntegrity");
 
 const {
   registerProductOnBlockchain,
@@ -15,37 +17,13 @@ const {
 
 const createProduct = async (req, res) => {
   try {
-    const {
-      productId,
-      name,
-      description,
-      category,
-      location,
-      // Hash is generated from product details below
-      ipfsHash,
-      blockchainNetwork,
-      qrCode,
-    } = req.body;
-
-    // Required fields
-    if (!productId || !name || !category) {
-      return res.status(400).json({
-        success: false,
-        message:
-          "Product ID, name and category are required",
-      });
+    const fields = normalizeRegistration(req.body);
+    if (!fields) {
+      return res.status(400).json({ success: false, message: "Valid product ID, name and category are required; product fields must be text" });
     }
-
-    const normalizedProductId = productId.trim().toUpperCase();
-
-    const generatedProductHash = generateProductHash({
-      productId: normalizedProductId,
-      name,
-      description,
-      category,
-      location,
-      ipfsHash,
-    });
+    const { productId: normalizedProductId, name, description, category, location, ipfsHash } = fields;
+    const { blockchainNetwork, qrCode } = req.body;
+    const generatedProductHash = generateProductHash(fields);
 
     // Check duplicate Product ID in MongoDB
     const existingProduct = await Product.findOne({
@@ -88,7 +66,8 @@ const createProduct = async (req, res) => {
     const blockchainResult =
       await registerProductOnBlockchain(
         normalizedProductId,
-        generatedProductHash
+        generatedProductHash,
+        req.user?.walletAddress
       );
 
     console.log(
@@ -132,8 +111,7 @@ const createProduct = async (req, res) => {
         product: product._id,
         eventType: "MANUFACTURED",
         fromUser: req.user._id,
-        location:
-          location || req.user.organization,
+        location, // Preserve the exact registration location used in the hash.
 
         description:
           `Product ${product.productId} manufactured and registered on ChainTrace blockchain.`,
@@ -237,6 +215,9 @@ const createProduct = async (req, res) => {
       supplyChainEvent,
     });
   } catch (error) {
+    if (error?.code === "REGISTRATION_SIGNER_MISMATCH") {
+      return res.status(409).json({ success: false, message: "Registration blocked: manufacturer wallet does not match the configured signer" });
+    }
     console.error("=================================");
     console.error("CREATE PRODUCT ERROR");
     console.error("=================================");
@@ -248,7 +229,6 @@ const createProduct = async (req, res) => {
       success: false,
       message:
         "Server error while registering product",
-      error: error.message,
     });
   }
 };
@@ -259,30 +239,18 @@ const createProduct = async (req, res) => {
 
 const getProducts = async (req, res) => {
   try {
-    // Temporary diagnostics for the Render database issue
-    console.log("PRODUCT DIAGNOSTICS:", {
-      database: Product.db.name,
-      collection: Product.collection.name,
-      readyState: Product.db.readyState,
-      count: await Product.countDocuments(),
-    });
-    const products = await Product.find()
-      .populate(
-        "manufacturer",
-        "name email organization"
-      )
-      .populate(
-        "currentOwner",
-        "name email organization"
-      )
-      .sort({ createdAt: -1 });
+    const {items:products,page} = await pageList(Product, req.query, "products", {}, q=>q
+      .populate("manufacturer", "name email organization")
+      .populate("currentOwner", "name email organization"));
 
     return res.status(200).json({
       success: true,
       count: products.length,
       products,
+      page,
     });
   } catch (error) {
+    if(pageError(error,res)) return;
     console.error(
       "Get products error:",
       error
@@ -684,7 +652,6 @@ const updateProductStatus = async (req, res) => {
       success: false,
       message:
         "Server error while updating product status",
-      error: error.message,
     });
   }
 };

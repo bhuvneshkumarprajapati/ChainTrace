@@ -1,3 +1,4 @@
+const {pageList, pageError} = require("../services/cursorPagination");
 const express = require("express");
 
 const protect = require("../middleware/authMiddleware");
@@ -195,18 +196,16 @@ router.get(
   allowRoles("ADMIN"),
   async (req, res) => {
     try {
-      const users = await User.find()
-        .select("-password")
-        .sort({
-          createdAt: -1,
-        });
+      const {items:users,page} = await pageList(User, req.query, "admin-users", {}, q=>q.select("-password"));
 
       return res.status(200).json({
         success: true,
         count: users.length,
         users,
+        page,
       });
     } catch (error) {
+      if(pageError(error,res)) return;
       console.error("Get users error:", error);
 
       return res.status(500).json({
