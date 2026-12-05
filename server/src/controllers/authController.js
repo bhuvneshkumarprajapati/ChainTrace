@@ -2,6 +2,7 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 
 const User = require("../models/User");
+const { validCredentials, validRegistration, duplicateEmail } = require("../middleware/apiOperationalSafety");
 
 // ====================
 // Generate JWT
@@ -26,21 +27,21 @@ const registerUser = async (req, res) => {
       email,
       password,
       organization,
-    } = req.body;
+    } = req.body || {};
 
     // Validate required fields
-    if (!name || !email || !password) {
+    if (!validRegistration(req.body)) {
       return res.status(400).json({
         success: false,
-        message: "Name, email and password are required",
+        message: "Valid name, email and password are required",
       });
     }
 
     // Validate password length
-    if (password.length < 6) {
+    if (password.length < 6 || Buffer.byteLength(password, "utf8") > 72) {
       return res.status(400).json({
         success: false,
-        message: "Password must be at least 6 characters long",
+        message: "Password must be at least 6 characters and at most 72 UTF-8 bytes",
       });
     }
 
@@ -91,7 +92,8 @@ const registerUser = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("Register error:", error);
+    if (duplicateEmail(error)) return res.status(409).json({ success: false, message: "User with this email already exists" });
+    console.error("Registration failed");
 
     return res.status(500).json({
       success: false,
@@ -108,10 +110,10 @@ const loginUser = async (req, res) => {
     const {
       email,
       password,
-    } = req.body;
+    } = req.body || {};
 
     // Validate required fields
-    if (!email || !password) {
+    if (!validCredentials(req.body)) {
       return res.status(400).json({
         success: false,
         message: "Email and password are required",
@@ -162,7 +164,7 @@ const loginUser = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("Login error:", error);
+    console.error("Login failed");
 
     return res.status(500).json({
       success: false,

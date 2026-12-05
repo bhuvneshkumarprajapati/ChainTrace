@@ -1,6 +1,7 @@
 
 const { ethers } = require("ethers");
 const {assertLegacySigningAllowed}=require("./legacySignerPolicy");
+const {canonicalHash, requireRegistrationSigner, verifyRegistrationState} = require("./registrationIntegrity");
 
 // ==========================================
 // Environment
@@ -122,7 +123,8 @@ function getWalletForAddress(walletAddress) {
 // ==========================================
 async function registerProductOnBlockchain(
   productId,
-  productHash
+  productHash,
+  manufacturerWallet
 ) {
   const normalizedProductId =
     String(productId || "")
@@ -144,8 +146,14 @@ async function registerProductOnBlockchain(
     );
   }
 
-  const wallet = defaultWallet();
+  const wallet = defaultWallet(); // Existing isolation policy remains the first signing boundary.
+  requireRegistrationSigner(manufacturerWallet, wallet.address);
+  if (!canonicalHash(normalizedProductHash)) throw Error("Invalid canonical product hash");
   const contract = contractWithRunner(wallet);
+  if (process.env.SEPOLIA_RPC_URL && (await provider.getNetwork()).chainId !== 11155111n) {
+    throw Error("Configured Sepolia RPC returned a different chain");
+  }
+  if (await provider.getCode(CONTRACT_ADDRESS) === "0x") throw Error("Registration contract code is missing");
 
   console.log(
     "================================="
@@ -180,8 +188,16 @@ async function registerProductOnBlockchain(
     transaction.hash
   );
 
-  const receipt =
-    await transaction.wait();
+  const receipt = await transaction.wait();
+  if (!receipt || receipt.status !== 1 || receipt.hash !== transaction.hash ||
+      !receipt.to || receipt.to.toLowerCase() !== CONTRACT_ADDRESS.toLowerCase() ||
+      !receipt.from || receipt.from.toLowerCase() !== wallet.address.toLowerCase()) {
+    throw Error("Registration receipt could not be confirmed");
+  }
+  const state = await contract.getProduct(normalizedProductId, { blockTag: receipt.blockNumber });
+  if (!verifyRegistrationState(state, normalizedProductId, normalizedProductHash, wallet.address)) {
+    throw Error("Registration state mismatch; reconciliation required");
+  }
 
   console.log(
     "Registration confirmed in block:",

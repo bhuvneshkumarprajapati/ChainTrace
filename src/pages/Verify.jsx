@@ -64,7 +64,6 @@ function Verify() {
 
       const data = response.data;
 
-      console.log("Verification response:", data);
 
       setProductId(normalizedId);
       setVerificationData(data);
@@ -77,7 +76,7 @@ function Verify() {
         setStatus("not-found");
       }
     } catch (error) {
-      console.error("Verification error:", error);
+      console.error("Verification error");
 
       const errorData = error.response?.data || null;
 
@@ -164,7 +163,6 @@ function Verify() {
           },
         },
         async (decodedText) => {
-          console.log("QR detected:", decodedText);
 
           await stopScanner();
 
@@ -197,7 +195,7 @@ function Verify() {
         }
       );
     } catch (error) {
-      console.error("QR scanner error:", error);
+      console.error("QR scanner error");
 
       setScanning(false);
       scannerRef.current = null;
@@ -224,13 +222,13 @@ function Verify() {
     try {
       await currentScanner.stop();
     } catch (error) {
-      console.error("Scanner stop error:", error);
+      console.error("Scanner stop error");
     }
 
     try {
       currentScanner.clear();
     } catch (error) {
-      console.error("Scanner clear error:", error);
+      console.error("Scanner clear error");
     }
 
     scannerRef.current = null;
@@ -250,13 +248,13 @@ function Verify() {
         try {
           await currentScanner.stop();
         } catch (error) {
-          console.error(error);
+          console.error("Verify operation failed");
         }
 
         try {
           currentScanner.clear();
         } catch (error) {
-          console.error(error);
+          console.error("Verify operation failed");
         }
 
         scannerRef.current = null;

@@ -1,3 +1,4 @@
+const {pageList, pageError} = require("../services/cursorPagination");
 const Notification = require("../models/Notification");
 
 // ======================================================
@@ -5,18 +6,17 @@ const Notification = require("../models/Notification");
 // ======================================================
 const getNotifications = async (req, res) => {
   try {
-    const notifications = await Notification.find({
-      user: req.user._id,
-    })
-      .populate("product", "productId name status")
-      .sort({ createdAt: -1 });
+    const {items:notifications,page} = await pageList(Notification, req.query, "notifications:"+String(req.user._id), {user:req.user._id}, q=>q
+      .populate("product", "productId name status"));
 
     res.status(200).json({
       success: true,
       count: notifications.length,
       notifications,
+      page,
     });
   } catch (error) {
+    if(pageError(error,res)) return;
     console.error(
       "Get notifications error:",
       error
@@ -145,26 +145,18 @@ const getAllNotifications = async (
   res
 ) => {
   try {
-    const notifications =
-      await Notification.find()
-        .populate(
-          "user",
-          "name email organization role"
-        )
-        .populate(
-          "product",
-          "productId name category status"
-        )
-        .sort({
-          createdAt: -1,
-        });
+    const {items:notifications,page} = await pageList(Notification, req.query, "admin-notifications", {}, q=>q
+      .populate("user", "name email organization role")
+      .populate("product", "productId name category status"));
 
     res.status(200).json({
       success: true,
       count: notifications.length,
       notifications,
+      page,
     });
   } catch (error) {
+    if(pageError(error,res)) return;
     console.error(
       "Get all notifications error:",
       error

@@ -130,10 +130,7 @@ function ProductDetails() {
 
           setHistory(historyResponse.data.events || []);
         } catch (historyErr) {
-          console.error(
-            "Supply-chain history error:",
-            historyErr
-          );
+          console.error("Supply-chain history error");
 
           setHistoryError(
             historyErr.response?.data?.message ||
@@ -143,7 +140,7 @@ function ProductDetails() {
           setHistory([]);
         }
       } catch (err) {
-        console.error("Product details error:", err);
+        console.error("Product details error");
 
         setError(
           err.response?.data?.message ||
@@ -171,7 +168,7 @@ function ProductDetails() {
 
       setHistory(response.data.events || []);
     } catch (err) {
-      console.error("Supply-chain refresh error:", err);
+      console.error("Supply-chain refresh error");
 
       setHistoryError(
         err.response?.data?.message ||
@@ -196,7 +193,7 @@ function ProductDetails() {
         setCopied(false);
       }, 1500);
     } catch (err) {
-      console.error("Copy failed:", err);
+      console.error("Copy failed");
     }
   };
 

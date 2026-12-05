@@ -12,8 +12,14 @@
   "type": "module",
   "devDependencies": {
     "@nomicfoundation/hardhat-ethers": "^4.2.0",
+    "@nomicfoundation/hardhat-ethers-chai-matchers": "3.0.11",
     "@nomicfoundation/hardhat-ignition": "^3.1.8",
-    "@nomicfoundation/hardhat-toolbox-mocha-ethers": "^4.0.0",
+    "@nomicfoundation/hardhat-ignition-ethers": "3.1.6",
+    "@nomicfoundation/hardhat-keystore": "3.1.1",
+    "@nomicfoundation/hardhat-mocha": "4.0.0",
+    "@nomicfoundation/hardhat-network-helpers": "3.0.11",
+    "@nomicfoundation/hardhat-verify": "3.1.2",
+    "@nomicfoundation/ignition-core": "3.1.10",
     "@types/chai": "^5.2.3",
     "@types/chai-as-promised": "^8.0.2",
     "@types/mocha": "^10.0.10",
@@ -21,10 +27,10 @@
     "chai": "^6.3.0",
     "ethers": "^6.17.0",
     "forge-std": "github:foundry-rs/forge-std#v1.16.2",
+    "glob": "14.0.6",
     "hardhat": "^3.18.1",
     "mocha": "^12.0.3",
-    "typescript": "~6.0.3",
-    "glob": "14.0.6"
+    "typescript": "~6.0.3"
   },
   "dependencies": {
     "dotenv": "^18.0.9"
@@ -33,11 +39,6 @@
     "zod": "4.6.7",
     "minimatch": "11.0.10",
     "glob": "$glob",
-    "typechain": {
-      "glob": {
-        ".": "7.1.7",
-        "minimatch": "3.1.5"
-      }
-    }
+    "ws": "8.23.1"
   }
 }

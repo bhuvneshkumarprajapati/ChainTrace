@@ -24,15 +24,12 @@ function Login() {
     setLoading(true);
 
     try {
-      console.log("Login request started...");
-      console.log("Email:", email);
 
       const response = await api.post("/auth/login", {
         email: email.trim(),
         password,
       });
 
-      console.log("Login response:", response.data);
 
       // Save JWT token
       localStorage.setItem("token", response.data.token);
@@ -43,30 +40,23 @@ function Login() {
         JSON.stringify(response.data.user)
       );
 
-      console.log("Token saved successfully");
-      console.log("User saved:", response.data.user);
 
       // Redirect to dashboard
       window.location.href = "/dashboard";
     } catch (error) {
-      console.error("LOGIN ERROR:", error);
 
       if (error.response) {
-        console.error("Status:", error.response.status);
-        console.error("Response:", error.response.data);
 
         setError(
           error.response.data?.message ||
             `Login failed with status ${error.response.status}`
         );
       } else if (error.request) {
-        console.error("No response received from server");
 
         setError(
           "Cannot connect to ChainTrace server. Make sure backend is running on port 5000."
         );
       } else {
-        console.error("Request error:", error.message);
 
         setError(
           error.message || "Login request failed."

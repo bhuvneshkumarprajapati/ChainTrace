@@ -8,21 +8,21 @@ const quantity=v=>{if(typeof v!=="string"||!/^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(
 function config(e=process.env){
  if(e.NODE_ENV!=="test"||e.SEPOLIA_READONLY_REHEARSAL!=="true"||e.RENDER||e.RENDER_SERVICE_ID||e.VERCEL||e.VERCEL_ENV||e.USER_SIGNED_OPERATIONS_ENABLED==="true"||e.WALLET_MIGRATION_EXECUTION_ENABLED==="true"||e.SECURITY_HARDENING_FIXTURE==="true")throw Error("Read-only rehearsal disabled");
  const hosts=[e.SEPOLIA_READ_RPC_A,e.SEPOLIA_READ_RPC_B].map(s=>{
-  const u=new URL(s||"");if(u.protocol!=="https:"||u.username||u.password||u.hash||u.port||!u.hostname.includes(".")||/^[\d.]+$/.test(u.hostname)||/\.(?:local|internal|localhost|test|invalid)$/.test(u.hostname))throw Error("Reviewed public HTTPS RPC required");return u;
+  const u=new URL(s||"");if(u.protocol!=="https:"||u.username||u.password||u.hash||u.port||!u.hostname.includes(".")||/^[\d.]+$/.test(u.hostname)||/\.(?:local|internal|localhost|test|invalid)$/.test(u.hostname))throw Error("Reviewed public HTTPS RPC required");if(u.hostname.endsWith("."))throw Error("Canonical RPC hostname required");return u;
  });
  if(hosts[0].hostname===hosts[1].hostname||e.SEPOLIA_PROVIDER_INDEPENDENCE_REVIEWED!=="true")throw Error("Independent provider review required");
  const contract=e.SEPOLIA_REHEARSAL_CONTRACT,genesisHash=e.SEPOLIA_REHEARSAL_GENESIS,codeHash=e.SEPOLIA_REHEARSAL_CODE_HASH;
  if(!ADDRESS.test(contract||"")||/^0x0{40}$/.test(contract)||!HASH.test(genesisHash||"")||!HASH.test(codeHash||""))throw Error("Explicit pinned chain identity required");
  return {hosts,identity:Object.freeze({chainId:11155111,contract,genesisHash,codeHash})};
 }
-const METHODS=new Set(["eth_chainId","eth_getBlockByNumber","eth_getCode","eth_getTransactionReceipt"]);
+const METHODS=new Set(["eth_chainId","eth_getBlockByNumber","eth_getCode","eth_getTransactionReceipt","eth_getTransactionByHash"]);
 async function openAdapter(url,expected,transport=fetch){
  let id=0;
  async function rpc(method,params){
   if(!METHODS.has(method))throw Error("Read-only RPC method denied");
   const requestId=++id;
   const response=await transport(url.href,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:requestId,method,params}),redirect:"error",signal:AbortSignal.timeout(12000)});
-  if(!response.ok)throw Error("RPC unavailable");
+  if(!response.ok||response.redirected||(transport===fetch&&response.url!==url.href))throw Error("RPC unavailable or redirected");
   if(!response.body)throw Error("RPC response body missing");
   const reader=response.body.getReader();let total=0;const chunks=[];
   try{for(;;){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>2*1024*1024)throw Error("RPC response too large");chunks.push(Buffer.from(value));}}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
@@ -50,14 +50,16 @@ async function openAdapter(url,expected,transport=fetch){
  async function operationEvidence(hash,operation,final){
   const r=await rpc("eth_getTransactionReceipt",[hash]);
   if(!r||r.transactionHash!==hash||r.blockHash!==final.blockHash||quantity(r.blockNumber)!==final.blockNumber||quantity(r.status)!==1||r.from?.toLowerCase()!==operation.from||r.to?.toLowerCase()!==expected.contract||!Array.isArray(r.logs)||r.logs.length>1000)throw Error("Operation receipt mismatch");
-  const matches=r.logs.filter(l=>l.address?.toLowerCase()===expected.contract&&l.transactionHash===hash&&l.blockHash===final.blockHash&&quantity(l.blockNumber)===final.blockNumber&&l.removed===false&&JSON.stringify(l.topics)===JSON.stringify(operation.topics)&&l.data===operation.data);
+  const tx=await rpc("eth_getTransactionByHash",[hash]);
+  if(!tx||tx.hash!==hash||tx.blockHash!==final.blockHash||quantity(tx.blockNumber)!==final.blockNumber||tx.from?.toLowerCase()!==operation.from||tx.to?.toLowerCase()!==expected.contract||quantity(tx.transactionIndex)!==quantity(r.transactionIndex))throw Error("Canonical transaction mismatch");
+  const matches=r.logs.filter(l=>l.address?.toLowerCase()===expected.contract&&l.transactionHash===hash&&l.blockHash===final.blockHash&&quantity(l.blockNumber)===final.blockNumber&&quantity(l.transactionIndex)===quantity(r.transactionIndex)&&l.removed===false&&JSON.stringify(l.topics)===JSON.stringify(operation.topics)&&l.data===operation.data);
   if(matches.length!==1)throw Error("Missing or ambiguous expected contract event");
   const index=quantity(matches[0].logIndex);
   if(r.logs.filter(l=>quantity(l.logIndex)===index).length!==1)throw Error("Duplicate receipt log index");
   const containing=await rpc("eth_getBlockByNumber",["0x"+final.blockNumber.toString(16),false]);
-  if(!containing||containing.hash!==final.blockHash||quantity(containing.number)!==final.blockNumber||!Array.isArray(containing.transactions)||containing.transactions.filter(t=>t===hash).length!==1)throw Error("Transaction absent from canonical block");
+  if(!containing||containing.hash!==final.blockHash||quantity(containing.number)!==final.blockNumber||!Array.isArray(containing.transactions)||containing.transactions.filter(t=>t===hash).length!==1||containing.transactions[quantity(tx.transactionIndex)]!==hash)throw Error("Transaction absent from canonical block");
   if((await block(final.blockNumber))?.hash!==final.blockHash)throw Error("Operation block changed");
-  return {index,blockHash:final.blockHash};
+  return {index,blockHash:final.blockHash,transactionIndex:quantity(tx.transactionIndex)};
  }
  return Object.freeze({identity:expected,block,receipt,checkContractAt,operationEvidence});
 }
@@ -86,7 +88,7 @@ async function assess(hash,{env=process.env,transport=fetch,operation}={}){
   if(JSON.stringify(final)!==JSON.stringify(result))throw Error("Operation finality changed");
   const [againA,againB]=await Promise.all([a.operationEvidence(hash,operation,final),b.operationEvidence(hash,operation,final)]);
   if(JSON.stringify(againA)!==JSON.stringify(x)||JSON.stringify(againB)!==JSON.stringify(y))throw Error("Operation evidence changed");
-  return {...result,eventVerified:true,logIndex:x.index};
+  return {...result,eventVerified:true,logIndex:x.index,transactionIndex:x.transactionIndex};
  }
  return result;
 }

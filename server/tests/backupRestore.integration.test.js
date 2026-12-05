@@ -1,6 +1,9 @@
 // Real mongodump/mongorestore inside the container created by the disposable runner.
 const assert=require("node:assert/strict");
-const {execFileSync}=require("node:child_process");
+const {execFileSync,execFile}=require("node:child_process");
+const {promisify}=require("node:util");
+const http=require("node:http");
+const runFile=promisify(execFile);
 const {randomBytes,createHash}=require("node:crypto");
 const mongoose=require("mongoose");
 const {JsonRpcProvider,Wallet,ContractFactory,keccak256,toUtf8Bytes}=require("ethers");
@@ -16,6 +19,10 @@ const container=process.env.CHAINTRACE_BACKUP_CONTAINER,nonce=process.env.CHAINT
 const restoreContainer=process.env.CHAINTRACE_RESTORE_CONTAINER;
 const {observation,commitValid}=require("../src/services/operationalEvidence");
 const {performance}=require("node:perf_hooks");
+const {write}=require("../scripts/evidence-files");
+const path=require("node:path");
+const proxyRpc="http://127.0.0.1:18546/";
+let proxy;
 const mongoUri="mongodb://127.0.0.1:27017/?directConnection=true&replicaSet=rs0";
 const sha=b=>createHash("sha256").update(b).digest("hex");
 function docker(args,input){return execFileSync("docker",args,{input,timeout:60000,maxBuffer:32*1024*1024,stdio:["pipe","pipe","pipe"]});}
@@ -49,6 +56,44 @@ async function restore(archive,digest,db){
  await empty(target);await verifyEndpoint(target);
  docker(["exec","-i",restoreContainer,"mongorestore","--uri",mongoUri,"--archive","--stopOnError","--nsInclude",source+".*","--nsFrom",source+".*","--nsTo",target+".*"],archive);
 }
+// This proxy is a real loopback HTTP endpoint, never a public RPC or signer.
+async function startProxy(){
+ assert(!proxy);
+ const methods=new Set(["eth_chainId","eth_getBlockByNumber","eth_getCode","eth_call","eth_getTransactionReceipt","eth_getLogs","eth_blockNumber"]);
+ proxy=http.createServer(async(req,res)=>{
+  try{
+   assert.equal(req.method,"POST");assert.equal(req.url,"/");
+   let body="";for await(const chunk of req){body+=chunk;if(body.length>1048576)throw Error("Oversized fixture RPC");}
+   const raw=JSON.parse(body),calls=Array.isArray(raw)?raw:[raw];
+   assert(calls.length&&calls.every(x=>methods.has(x.method)));
+   const result=await fetch(rpc,{method:"POST",headers:{"content-type":"application/json"},body,redirect:"error",signal:AbortSignal.timeout(10000)});
+   assert(result.ok);res.writeHead(200,{"content-type":"application/json"});res.end(await result.text());
+  }catch{if(!res.headersSent)res.writeHead(503);res.end();}
+ });
+ await new Promise((resolve,reject)=>{proxy.once("error",reject);proxy.listen(18546,"127.0.0.1",resolve);});
+}
+async function stopProxy(){
+ if(!proxy)return;
+ const p=proxy;proxy=null;
+ await new Promise((resolve,reject)=>{p.close(err=>err?reject(err):resolve());p.closeAllConnections();});
+}
+// A fresh OS process must reopen the same restored database and pinned chain.
+async function restartBatch(mode){
+ const script=`const assert=require("node:assert/strict"),mongoose=require("mongoose");
+ const reconciliation=require("./src/services/reconciliationService");
+ (async()=>{try{
+ await mongoose.connect(process.env.MONGO_URI,{autoCreate:false,autoIndex:false});
+ const mode=process.argv[1];
+ if(mode==="outage"){await assert.rejects(reconciliation.runBatch(),e=>e.code==="ECONNREFUSED"||String(e.message).includes("ECONNREFUSED"));console.log("RPC_CONNECTION_REFUSED");}
+ else{const result=await reconciliation.runBatch();assert.equal(result.state,mode);console.log(JSON.stringify(result));}
+ }finally{await mongoose.disconnect();}})().catch(e=>{console.error(e.message);process.exitCode=1;});`;
+ const {stdout}=await runFile(process.execPath,["-e",script,mode],{
+  cwd:path.resolve(__dirname,".."),env:{PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:"test",SECURITY_HARDENING_FIXTURE:"true",USER_SIGNED_OPERATIONS_ENABLED:"false",WALLET_MIGRATION_EXECUTION_ENABLED:"false",MONGO_URI:uri(target),HARDENING_TEST_RPC:proxyRpc,HARDENING_TEST_CONTRACT:process.env.HARDENING_TEST_CONTRACT,HARDENING_TEST_CODE_HASH:process.env.HARDENING_TEST_CODE_HASH},timeout:45000,maxBuffer:65536
+ });
+ const line=stdout.trim().split("\n").at(-1);
+ return mode==="outage"?line:JSON.parse(line);
+}
+const businessInventory=x=>Object.fromEntries(Object.entries(x).filter(([name])=>!["reconciliationcheckpoints","reconciliationissues"].includes(name)));
 async function main(){
  assert(commitValid(process.env.CHAINTRACE_EVIDENCE_COMMIT));assert.notEqual(await verifyEndpoint(source),await verifyEndpoint(target));
  const volumeNames=id=>JSON.parse(docker(["inspect",id]).toString())[0].Mounts.map(m=>m.Name);
@@ -79,6 +124,7 @@ async function main(){
  assert(archive.length>0);const digest=sha(archive);await assert.rejects(restore(Buffer.concat([archive,Buffer.from("corrupt")]),digest,target),/checksum/);
  await assert.rejects(restore(archive,digest,source));await empty(target);
  // The canonical chain moves after backup; restoration must never rewrite ownership.
+ const fork=await provider.send("evm_snapshot",[]);
  const moved=await contract.transferProduct(id,receiver.address,"","backup fixture external transfer");await moved.wait(1);await provider.send("evm_mine",[]);
  await restore(archive,digest,target);
  await assert.rejects(restore(archive,digest,target));
@@ -89,11 +135,36 @@ async function main(){
  const issues=mongoose.connection.db.collection("reconciliationissues");assert(await issues.findOne({type:"OWNERSHIP_MISMATCH"}));assert(await issues.findOne({type:"UNTRACKED_TRANSACTION"}));
  assert.equal(String((await Product.findById(p._id)).currentOwner),String(u._id));assert.equal((await contract.getProduct(id)).currentOwner.toLowerCase(),receiver.address.toLowerCase());
  assert.equal(await Reservation.countDocuments(),2);assert.equal((await Intent.findById(intent._id)).state,"PREPARED");assert.equal(await Transaction.countDocuments(),1);
- await mongoose.disconnect();assert.deepEqual(await inventory(source),baseline);
+ // Establish the same proxy endpoint before and after an actual TCP outage.
+ await startProxy();process.env.HARDENING_TEST_RPC=proxyRpc;
+ const healthy=await reconciliation.runBatch();assert.equal(healthy.state,"ACTIVE");
+ const preOutage=await inventory(target);
+ await stopProxy();
+ assert.equal(await restartBatch("outage"),"RPC_CONNECTION_REFUSED");
+ assert.deepEqual(await inventory(target),preOutage);
+ // Reopen the exact endpoint and confirm recovery in a fresh process.
+ await startProxy();const resumed=await restartBatch("ACTIVE");assert.equal(resumed.number,healthy.number);
+ const beforeReorg=await inventory(target),oldBlock=await provider.getBlock(resumed.number);
+ assert(oldBlock?.hash);assert.equal(await provider.send("evm_revert",[fork]),true);
+ assert.equal(await provider.getTransactionReceipt(moved.hash),null);
+ await provider.send("evm_increaseTime",[60]);
+ for(let i=0;i<5&&await provider.getBlockNumber()<=resumed.number;i++)await provider.send("evm_mine",[]);
+ assert(await provider.getBlockNumber()>resumed.number);
+ const replacement=await provider.getBlock(resumed.number);assert(replacement?.hash);assert.notEqual(replacement.hash,oldBlock.hash);
+ const halted=await reconciliation.runBatch();assert.equal(halted.state,"REORG_DETECTED");assert.equal(halted.number,resumed.number);
+ const durable=await mongoose.connection.db.collection("reconciliationcheckpoints").findOne({state:"REORG_DETECTED"});
+ assert.equal(durable.hash,oldBlock.hash);assert.equal(durable.number,resumed.number);
+ assert(await issues.findOne({type:"REORG_DETECTED","detail.expectedHash":oldBlock.hash}));
+ const afterHalt=await inventory(target);
+ assert.deepEqual(businessInventory(afterHalt),businessInventory(beforeReorg));
+ await mongoose.disconnect();
+ const restarted=await restartBatch("REORG_DETECTED");assert.equal(restarted.number,resumed.number);
+ assert.deepEqual(await inventory(target),afterHalt);
+ assert.deepEqual(await inventory(source),baseline);
+ await stopProxy();
  const elapsed=Math.round(performance.now()-started);
- const report=observation("backup",process.env.CHAINTRACE_EVIDENCE_COMMIT,{actual_dump_restore:"PASS",checksum:"PASS",isolated_target:"PASS",documents_indexes:"PASS",source_unchanged:"PASS"},{details:{fixtureOnly:true,distinctMongoInstances:true,archiveSha256:digest,archiveBytes:archive.length,collectionCount:Object.keys(baseline).length,documentCount:Object.values(baseline).reduce((n,x)=>n+x.count,0),backupCapturedAt:new Date(backupCapturedAt).toISOString(),restoreAndChecksMs:restoredMs,totalRehearsalMs:elapsed,productionRecoveryCertified:false}});
- const rollback=observation("rollback",process.env.CHAINTRACE_EVIDENCE_COMMIT,{stale_ownership:"PASS",reservation_retention:"PASS",reorg_halt:"NOT_RUN",rpc_outage:"NOT_RUN",incident_runbook:"NOT_RUN"},{details:{fixtureOnly:true,distinctMongoInstances:true,productionRecoveryCertified:false}});
- console.log("CHAINTRACE_OBSERVATION "+JSON.stringify(report));console.log("CHAINTRACE_OBSERVATION "+JSON.stringify(rollback));
- console.log("PASS: actual separate-instance disposable backup/restore, source unchanged, retained intents and stale ownership detected; elapsed_ms="+elapsed);
+ const report=observation("backup",process.env.CHAINTRACE_EVIDENCE_COMMIT,{actual_dump_restore:"PASS",checksum:"PASS",isolated_target:"PASS",documents_indexes:"PASS",source_unchanged:"PASS"},{details:{fixtureOnly:true,distinctMongoInstances:true,archiveSha256:digest,archiveBytes:archive.length,collectionCount:Object.keys(baseline).length,documentCount:Object.values(baseline).reduce((n,x)=>n+x.count,0),backupCapturedAt:new Date(backupCapturedAt).toISOString(),restoreAndChecksMs:restoredMs,totalRehearsalMs:elapsed,productionRecoveryCertified:false,cleanupCompleted:false}});
+ const rollback=observation("rollback",process.env.CHAINTRACE_EVIDENCE_COMMIT,{stale_ownership:"PASS",reservation_retention:"PASS",reorg_halt:"PASS",rpc_outage:"PASS",incident_runbook:"NOT_RUN"},{details:{fixtureOnly:true,distinctMongoInstances:true,productionRecoveryCertified:false,chainId:31337,restartRecovery:true,cleanupCompleted:false,rpcFailure:"ECONNREFUSED",checkpointNumber:resumed.number,originalBlockHash:oldBlock.hash,replacementBlockHash:replacement.hash}});
+ return {report,rollback};
 }
-main().catch(e=>{console.error("Backup rehearsal failed:",e.message);process.exitCode=1;}).finally(async()=>{await mongoose.disconnect();provider.destroy();});
+main().finally(async()=>{try{await stopProxy();}finally{try{await mongoose.disconnect();}finally{provider.destroy();}}}).then(({report,rollback})=>{write(process.env.CHAINTRACE_BACKUP_REPORT,report);write(process.env.CHAINTRACE_ROLLBACK_REPORT,rollback);}).catch(e=>{console.error("Backup/rollback rehearsal failed:",e.message);process.exitCode=1;});

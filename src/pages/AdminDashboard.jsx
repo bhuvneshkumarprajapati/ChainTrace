@@ -1,3 +1,4 @@
+import CursorPageControls from "../components/CursorPageControls";
 import NotificationBell from "../components/NotificationBell";
 import { useEffect, useState } from "react";
 import { Navigate, Link } from "react-router-dom";
@@ -137,6 +138,8 @@ export default function AdminDashboard() {
   });
 
   const [users, setUsers] = useState([]);
+  const [pages, setPages] = useState({});
+  const updatePage = (key, response) => setPages(prev=>({...prev,[key]:response.data.page || null}));
 
   // ============================
   // PRODUCTS
@@ -229,14 +232,17 @@ export default function AdminDashboard() {
       );
 
       setUsers(usersResponse.data.users || []);
+      updatePage("users",usersResponse);
 
       setProducts(productsResponse.data.products || []);
+      updatePage("products",productsResponse);
 
       setAuditLogs(
         auditLogsResponse.data.logs || []
       );
+      updatePage("logs",auditLogsResponse);
     } catch (err) {
-      console.error("Admin dashboard error:", err);
+      console.error("Admin dashboard error");
 
       if (err.response?.status === 401) {
         localStorage.removeItem("token");
@@ -260,20 +266,22 @@ export default function AdminDashboard() {
   // Refresh Users
   // ============================
 
-  const refreshUsers = async () => {
+  const refreshUsers = async (requestedCursor) => {
+    const cursor=typeof requestedCursor==="string"?requestedCursor:undefined;
     try {
       setUsersLoading(true);
       setError("");
 
-      const response = await api.get("/users");
+      const response = await api.get("/users", {params:cursor?{cursor}:undefined});
 
       setUsers(response.data.users || []);
+      updatePage("users",response);
 
       setSuccessMessage(
         "Users refreshed successfully."
       );
     } catch (err) {
-      console.error(err);
+      console.error("AdminDashboard operation failed");
 
       setError(
         err.response?.data?.message ||
@@ -288,20 +296,22 @@ export default function AdminDashboard() {
   // Refresh Products
   // ============================
 
-  const refreshProducts = async () => {
+  const refreshProducts = async (requestedCursor) => {
+    const cursor=typeof requestedCursor==="string"?requestedCursor:undefined;
     try {
       setProductsLoading(true);
       setError("");
 
-      const response = await api.get("/products");
+      const response = await api.get("/products", {params:cursor?{cursor}:undefined});
 
       setProducts(response.data.products || []);
+      updatePage("products",response);
 
       setSuccessMessage(
         "Products refreshed successfully."
       );
     } catch (err) {
-      console.error(err);
+      console.error("AdminDashboard operation failed");
 
       setError(
         err.response?.data?.message ||
@@ -317,13 +327,15 @@ export default function AdminDashboard() {
   // ADMIN ONLY
   // ============================
 
-  const fetchVerificationHistory = async () => {
+  const fetchVerificationHistory = async (requestedCursor) => {
+    const cursor=typeof requestedCursor==="string"?requestedCursor:undefined;
     try {
       setVerificationLoading(true);
-      const response = await api.get("/verification/admin/history");
+      const response = await api.get("/verification/admin/history", {params:cursor?{cursor}:undefined});
       setVerificationHistory(response.data.verifications || []);
+      updatePage("verifications",response);
     } catch (err) {
-      console.error("Verification history fetch error:", err);
+      console.error("Verification history fetch error");
       setError(
         err.response?.data?.message ||
           "Failed to load verification history."
@@ -338,22 +350,19 @@ export default function AdminDashboard() {
   // ADMIN ONLY
   // ============================
 
-  const fetchNotifications = async () => {
+  const fetchNotifications = async (requestedCursor) => {
+    const cursor=typeof requestedCursor==="string"?requestedCursor:undefined;
     try {
       setNotificationsLoading(true);
 
-      const response = await api.get(
-        "/notifications/admin/all"
-      );
+      const response = await api.get("/notifications/admin/all", {params:cursor?{cursor}:undefined});
 
       setNotifications(
         response.data.notifications || []
       );
+      updatePage("notifications",response);
     } catch (err) {
-      console.error(
-        "Notification fetch error:",
-        err
-      );
+      console.error("Notification fetch error");
 
       setError(
         err.response?.data?.message ||
@@ -368,20 +377,22 @@ export default function AdminDashboard() {
   // Refresh Audit Logs
   // ============================
 
-  const refreshAuditLogs = async () => {
+  const refreshAuditLogs = async (requestedCursor) => {
+    const cursor=typeof requestedCursor==="string"?requestedCursor:undefined;
     try {
       setAuditLogsLoading(true);
       setError("");
 
-      const response = await api.get("/audit-logs");
+      const response = await api.get("/audit-logs", {params:cursor?{cursor}:undefined});
 
       setAuditLogs(response.data.logs || []);
+      updatePage("logs",response);
 
       setSuccessMessage(
         "Audit logs refreshed successfully."
       );
     } catch (err) {
-      console.error(err);
+      console.error("AdminDashboard operation failed");
 
       setError(
         err.response?.data?.message ||
@@ -444,7 +455,7 @@ export default function AdminDashboard() {
       // may create an audit record later.
       await refreshAuditLogs();
     } catch (err) {
-      console.error(err);
+      console.error("AdminDashboard operation failed");
 
       setError(
         err.response?.data?.message ||
@@ -469,7 +480,7 @@ export default function AdminDashboard() {
         response.data.stats || stats
       );
     } catch (err) {
-      console.error(err);
+      console.error("AdminDashboard operation failed");
     }
   };
 
@@ -528,7 +539,7 @@ export default function AdminDashboard() {
       // Refresh audit logs
       await refreshAuditLogs();
     } catch (err) {
-      console.error(err);
+      console.error("AdminDashboard operation failed");
 
       setError(
         err.response?.data?.message ||
@@ -590,10 +601,7 @@ export default function AdminDashboard() {
       await fetchNotifications();
       await refreshStatsOnly();
     } catch (err) {
-      console.error(
-        "Product status update error:",
-        err
-      );
+      console.error("Product status update error");
 
       setError(
         err.response?.data?.message ||
@@ -1043,6 +1051,7 @@ export default function AdminDashboard() {
               <h2 className="mt-1 text-xl font-semibold">
                 User Management
               </h2>
+              <CursorPageControls page={pages.users} busy={usersLoading || Boolean(actionLoading)} onPage={refreshUsers} />
 
               <p className="mt-2 text-sm text-zinc-500">
                 Manage registered ChainTrace accounts and their roles.
@@ -1378,6 +1387,7 @@ export default function AdminDashboard() {
               <h2 className="mt-1 text-xl font-semibold">
                 Product Management
               </h2>
+              <CursorPageControls page={pages.products} busy={productsLoading || Boolean(actionLoading)} onPage={refreshProducts} />
               <p className="mt-2 text-sm text-zinc-500">
                 Monitor registered products, ownership and blockchain records.
               </p>
@@ -1601,6 +1611,7 @@ export default function AdminDashboard() {
               <h2 className="mt-1 text-xl font-semibold">
                 Notification Management
               </h2>
+              <CursorPageControls page={pages.notifications} busy={notificationsLoading || Boolean(actionLoading)} onPage={fetchNotifications} />
 
               <p className="mt-2 text-sm text-zinc-500">
                 Monitor notifications generated across ChainTrace.
@@ -1967,7 +1978,7 @@ export default function AdminDashboard() {
                   <div>
                     <h3 className="font-medium text-white">Daily Verification Trend</h3>
                     <p className="mt-1 text-xs text-zinc-500">
-                      Daily result counts from the currently loaded verification history.
+                      Daily result counts from the current page of verification history, not global totals.
                     </p>
                   </div>
                   <label className="flex items-center gap-2 text-xs text-zinc-400">
@@ -2102,11 +2113,12 @@ export default function AdminDashboard() {
             <div>
               <p className="text-xs uppercase tracking-[0.2em] text-zinc-500">Security</p>
               <h2 className="mt-1 text-xl font-semibold">Verification History</h2>
+              <CursorPageControls page={pages.verifications} busy={verificationLoading || Boolean(actionLoading)} onPage={fetchVerificationHistory} />
               <p className="mt-2 text-sm text-zinc-500">
                 Review product verification results and blockchain proof.
               </p>
               <p className="mt-2 text-xs text-zinc-600">
-                Showing {filteredVerificationHistory.length} of {verificationHistory.length} records
+                Showing {filteredVerificationHistory.length} of {verificationHistory.length} records on this page
               </p>
             </div>
             <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
@@ -2119,7 +2131,7 @@ export default function AdminDashboard() {
                   type="search"
                   value={verificationSearch}
                   onChange={(event) => setVerificationSearch(event.target.value)}
-                  placeholder="Search product ID or name"
+                  placeholder="Search this page"
                   aria-label="Search verification history by product ID or name"
                   className="w-full rounded-xl border border-white/10 bg-black/30 py-2.5 pl-9 pr-3 text-xs text-white outline-none placeholder:text-zinc-600 focus:border-emerald-400/40"
                 />
@@ -2273,6 +2285,7 @@ export default function AdminDashboard() {
               <h2 className="mt-1 text-xl font-semibold">
                 Audit Logs
               </h2>
+              <CursorPageControls page={pages.logs} busy={auditLogsLoading || Boolean(actionLoading)} onPage={refreshAuditLogs} />
 
               <p className="mt-2 text-sm text-zinc-500">
                 Track important administrative and supply-chain actions.

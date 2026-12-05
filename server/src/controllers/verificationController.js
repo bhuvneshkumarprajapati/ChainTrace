@@ -1,9 +1,11 @@
+const {pageList, pageError} = require("../services/cursorPagination");
 
 const Product = require("../models/Product");
 const SupplyChainEvent = require("../models/SupplyChainEvent");
 const { matchesProductQr } = require("../services/qrVerification");
 const Verification = require("../models/Verification");
 const Notification = require("../models/Notification");
+const {validVerification, notificationBudget} = require("../services/apiEventPolicy");
 const {
   generateProductHash,
 } = require("../services/productHashService");
@@ -11,15 +13,10 @@ const {
   verifyProductOnBlockchain,
 } = require("../services/blockchainService");
 
-// Normalize wallet addresses before comparing them.
-const normalizeWalletAddress = (address) => {
-  if (address === null || address === undefined) {
-    return null;
-  }
+// Public response allowlist: never serialize populated user documents.
+const publicParty = (party) => party ? { name: party.name, organization: party.organization } : null;
 
-  const normalized = String(address).trim().toLowerCase();
-  return normalized || null;
-};
+const { canonicalHash, normalizedWallet: normalizeWalletAddress } = require("../services/registrationIntegrity");
 
 // Identify temporary blockchain RPC/provider errors.
 const isTemporaryBlockchainError = (error) => {
@@ -63,12 +60,12 @@ const isTemporaryBlockchainError = (error) => {
 // ====================
 const verifyProduct = async (req, res) => {
   try {
-    const { productId, scannedHash } = req.body;
+    const { productId, scannedHash } = req.body || {};
 
-    if (!productId) {
+    if (!validVerification(req.body)) {
       return res.status(400).json({
         success: false,
-        message: "Product ID is required",
+        message: "Valid product ID and scan data are required",
       });
     }
 
@@ -86,11 +83,11 @@ const verifyProduct = async (req, res) => {
     })
       .populate(
         "manufacturer",
-        "name email organization role walletAddress"
+        "name organization walletAddress"
       )
       .populate(
         "currentOwner",
-        "name email organization role walletAddress"
+        "name organization walletAddress"
       );
 
     // FIX: Do not create a Verification record without a product.
@@ -132,7 +129,7 @@ const verifyProduct = async (req, res) => {
     });
 
     const hashMatches =
-      recalculatedProductHash.toLowerCase() ===
+      canonicalHash(product.productHash) && recalculatedProductHash.toLowerCase() ===
       String(product.productHash || "").toLowerCase();
 
     // REAL BLOCKCHAIN VERIFICATION
@@ -147,28 +144,12 @@ const verifyProduct = async (req, res) => {
           recalculatedProductHash
         );
 
-      blockchainVerified = Boolean(blockchainResult.valid);
+      blockchainVerified = blockchainResult.valid === true && Boolean(normalizeWalletAddress(blockchainResult.manufacturer) && normalizeWalletAddress(blockchainResult.currentOwner));
       blockchainManufacturer = blockchainResult.manufacturer;
       blockchainCurrentOwner = blockchainResult.currentOwner;
 
-      console.log("=================================");
-      console.log("BLOCKCHAIN VERIFICATION");
-      console.log("=================================");
-      console.log("Product:", normalizedProductId);
-      console.log("Valid:", blockchainVerified);
-      console.log(
-        "Blockchain manufacturer:",
-        blockchainManufacturer
-      );
-      console.log(
-        "Blockchain current owner:",
-        blockchainCurrentOwner
-      );
     } catch (blockchainError) {
-      console.error(
-        "Blockchain verification failed:",
-        blockchainError.message
-      );
+      console.error("Blockchain verification failed");
 
       // Temporary RPC failures are not proof of counterfeiting.
       if (isTemporaryBlockchainError(blockchainError)) {
@@ -216,22 +197,6 @@ const verifyProduct = async (req, res) => {
 
     const ownershipValid = ownerMatch;
     const manufacturerValid = manufacturerMatch;
-
-    console.log("OWNERSHIP DEBUG:", {
-      productId: normalizedProductId,
-      mongoOwnerWallet,
-      blockchainOwnerWallet,
-      ownerMatch,
-      ownershipValid,
-    });
-
-    console.log("MANUFACTURER DEBUG:", {
-      productId: normalizedProductId,
-      mongoManufacturerWallet,
-      blockchainManufacturerWallet,
-      manufacturerMatch,
-      manufacturerValid,
-    });
 
     // VERIFICATION RESULT
     let verificationResult = "AUTHENTIC";
@@ -281,8 +246,11 @@ const verifyProduct = async (req, res) => {
       "Product record, QR data, blockchain proof, manufacturer and ownership matched.";
 
     if (verificationResult !== "AUTHENTIC") {
-      verificationNotes =
-        "Product verification requires additional review because one or more verification checks failed.";
+      verificationNotes = !canonicalHash(product.productHash)
+        ? "Stored product hash is noncanonical; original registration evidence must be reconciled."
+        : !normalizeWalletAddress(blockchainManufacturer) || !normalizeWalletAddress(blockchainCurrentOwner)
+          ? "On-chain registration or ownership evidence is missing; reconciliation required."
+          : "Product verification requires additional review because one or more verification checks failed.";
     }
 
     // SAVE VERIFICATION
@@ -303,8 +271,11 @@ const verifyProduct = async (req, res) => {
       ipAddress: req.ip,
     });
 
-    // CREATE NOTIFICATION
+    // Retain verification records; suppress repeated equivalent notifications
+    // within a bounded process-local cooldown. Never cache authenticity.
+    const claim = notificationBudget.claim(String(product._id), verificationResult, riskLevel);
     try {
+      if (claim) {
       const isAuthentic = verificationResult === "AUTHENTIC";
 
       await Notification.create({
@@ -321,15 +292,11 @@ const verifyProduct = async (req, res) => {
         product: product._id,
       });
 
-      console.log(
-        `Verification notification created for manufacturer of ${product.productId}`
-      );
+      }
     } catch (notificationError) {
-      // Notification failure must not affect verification.
-      console.error(
-        "VERIFICATION NOTIFICATION ERROR:",
-        notificationError.message
-      );
+      // Retry eligibility on delivery failure; never expose notification errors.
+      notificationBudget.release(claim);
+      console.error("Verification notification failed");
     }
 
     // FINAL RESPONSE
@@ -345,8 +312,8 @@ const verifyProduct = async (req, res) => {
         description: product.description,
         category: product.category,
         status: product.status,
-        manufacturer: product.manufacturer,
-        currentOwner: product.currentOwner,
+        manufacturer: publicParty(product.manufacturer),
+        currentOwner: publicParty(product.currentOwner),
         location: product.location,
         blockchainNetwork: product.blockchainNetwork,
         blockchainTxHash: product.blockchainTxHash,
@@ -361,23 +328,14 @@ const verifyProduct = async (req, res) => {
         manufacturerValid,
         blockchainManufacturer,
         blockchainCurrentOwner,
-        mongoOwnerWallet,
-        blockchainOwnerWallet,
-        mongoManufacturerWallet,
-        blockchainManufacturerWallet,
         ownerMatch,
         manufacturerMatch,
       },
 
-      verification,
+      verification: { createdAt: verification.createdAt },
     });
   } catch (error) {
-    console.error("=================================");
-    console.error("VERIFY PRODUCT ERROR");
-    console.error("=================================");
-    console.error(error);
-    console.error("Message:", error.message);
-    console.error("Stack:", error.stack);
+    console.error("Public verification failed");
 
     return res.status(500).json({
       success: false,
@@ -392,8 +350,9 @@ const getVerificationHistory = async (req, res) => {
     const { productId } = req.query;
     const query = {};
 
-    if (productId) {
-      const normalizedProductId = String(productId)
+    if (productId !== undefined) {
+      if(typeof productId!=="string" || !productId.trim() || productId.length>256) return res.status(400).json({success:false,message:"Invalid product ID filter"});
+      const normalizedProductId = productId
         .trim()
         .toUpperCase();
 
@@ -411,23 +370,18 @@ const getVerificationHistory = async (req, res) => {
       query.product = product._id;
     }
 
-    const verifications = await Verification.find(query)
-      .populate(
-        "product",
-        "productId name category status manufacturer currentOwner"
-      )
-      .populate(
-        "verifiedBy",
-        "name email organization role"
-      )
-      .sort({ createdAt: -1 });
+    const {items:verifications,page} = await pageList(Verification, req.query, "verification:"+(query.product?String(query.product):"all"), query, q=>q
+      .populate("product", "productId name category status manufacturer currentOwner")
+      .populate("verifiedBy", "name email organization role"));
 
     return res.status(200).json({
       success: true,
       count: verifications.length,
       verifications,
+      page,
     });
   } catch (error) {
+    if(pageError(error,res)) return;
     console.error(
       "Get verification history error:",
       error
