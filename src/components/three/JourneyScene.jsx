@@ -10,7 +10,7 @@ function Box({ p=[0,0,0], s=[1,1,1], c=metal, glow=false, opacity=1, rotation=[0
 function Cylinder({ p, r=.3, h=1, c=metal, glow=false, rotation=[0,0,0] }) {
   return <mesh position={p} rotation={rotation}><cylinderGeometry args={[r,r,h,32]}/><meshStandardMaterial color={c} metalness={.55} roughness={.3} emissive={glow?c:"#000000"} emissiveIntensity={glow?1.5:0}/></mesh>;
 }
-function Ring({ p, r=1, c=mint }) {
+function Ring({ p, r=1, c={mint} }) {
   return <mesh position={p} rotation={[-Math.PI/2,0,0]}><torusGeometry args={[r,.018,8,80]}/><meshBasicMaterial color={c}/></mesh>;
 }
 function Platform({ children }) {
@@ -29,7 +29,7 @@ function QR({ p=[0,0,0], scale=.75 }) {
   return <group position={p} scale={scale}><Box s={[1.04,1.04,.025]} c={light}/>{cells.map(([x,y])=><Box key={x+":"+y} p={[(x-4)*.105,(y-4)*.105,.024]} s={[.092,.092,.012]} c="#05272a"/>)}</group>;
 }
 function Product({ p, scale=1 }) {
-  return <group position={p} scale={scale}><Box p={[0,.5,0]} s={[.82,1,.64]} c=metal/><Box p={[0,1.03,0]} s={[.86,.06,.68]} c=top/><QR p={[0,.52,.33]} scale={.49}/><Box p={[0,.14,.33]} s={[.61,.05,.02]} c={mint} glow/></group>;
+  return <group position={p} scale={scale}><Box p={[0,.5,0]} s={[.82,1,.64]} c={metal}/><Box p={[0,1.03,0]} s={[.86,.06,.68]} c={top}/><QR p={[0,.52,.33]} scale={.49}/><Box p={[0,.14,.33]} s={[.61,.05,.02]} c={mint} glow/></group>;
 }
 function Factory({ roof, belt }) {
   return <Platform>
