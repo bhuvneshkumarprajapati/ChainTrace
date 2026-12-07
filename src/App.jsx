@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 
+import UiSound from "./components/UiSound";
 import Home from "./pages/Home";
 import Verify from "./pages/Verify";
 import Products from "./pages/Products";
@@ -16,6 +17,7 @@ import SignedOperations from "./pages/SignedOperations";
 function App() {
   return (
     <BrowserRouter>
+      <UiSound />
       <Routes>
         <Route path="/dashboard/signed-operations" element={<SignedOperations />} />
         {/* ==================== */}

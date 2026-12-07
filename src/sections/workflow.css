@@ -25,3 +25,19 @@
 .ct-workflow-play{margin-top:4px}
 @media(max-width:767px){.ct-workflow-sound{text-align:left}.ct-workflow-list{gap:20px;margin-top:36px}.ct-workflow-card,.ct-workflow-card:nth-child(even){grid-template-columns:minmax(0,1fr);min-height:0}.ct-workflow-card:nth-child(even) .ct-workflow-art{grid-column:1;grid-row:1}.ct-workflow-card:nth-child(even) .ct-workflow-copy{grid-column:1;grid-row:2;text-align:left;align-items:flex-start}.ct-workflow-copy{padding:24px}.ct-workflow-art-label{font-size:8px}.ct-workflow-header{align-items:flex-start}}
 @media(prefers-reduced-motion:reduce){.ct-workflow-card,.ct-workflow-sound button,.ct-workflow-play{transition:none}.ct-workflow-beam{animation:none}}
+
+/* Explicit playback is independent of scroll visibility and restarts on every tap. */
+.ct-workflow-beam{animation:none}
+.ct-workflow-playing .ct-workflow-beam{animation:ct-replay-beam 2.4s ease-in-out 1}
+.ct-workflow-playing img{animation:ct-replay-art 2.4s ease-in-out 1;transform-origin:center}
+.ct-workflow-art-0 .ct-workflow-playing img{transform-origin:75% 64%}
+.ct-workflow-art-1 .ct-workflow-playing img{transform-origin:30% 45%}
+.ct-workflow-art-2 .ct-workflow-playing img{animation-name:ct-replay-proof}
+.ct-workflow-art-3 .ct-workflow-playing img{transform-origin:65% 75%}
+.ct-workflow-art-4 .ct-workflow-playing img{transform-origin:62% 50%}
+@keyframes ct-replay-art{0%,100%{transform:scale(1);filter:brightness(1)}45%{transform:scale(1.055);filter:brightness(1.2)}}
+@keyframes ct-replay-proof{0%,100%{transform:scale(1);filter:brightness(1)}45%{transform:scale(1.045);filter:brightness(1.4) saturate(1.15)}}
+@keyframes ct-replay-beam{0%{opacity:0;top:18%}20%{opacity:.8}75%{opacity:.8;top:76%}100%{opacity:0;top:82%}}
+.ct-workflow-feedback{min-height:1.3em;font-size:11px;color:#a6d3c8}
+.ct-workflow-guide{max-width:240px;color:#b4c5c8;font-size:12px;line-height:1.6}
+@media(prefers-reduced-motion:reduce){.ct-workflow-playing img,.ct-workflow-playing .ct-workflow-beam{animation:none}}
