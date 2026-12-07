@@ -1,7 +1,9 @@
-import { useRef } from "react";
+import { Component, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion, useInView } from "framer-motion";
 import { Factory, Database, ShieldCheck, Truck, ScanLine } from "lucide-react";
 import "./workflow.css";
+import { journeyProgress, journeyStage } from "../lib/journeyProgress";
+const JourneyScene = lazy(() => import("../components/three/JourneyScene"));
 
 const steps = [
   {
@@ -72,10 +74,85 @@ function WorkflowCard({ step, index, reduced }) {
   );
 }
 
+class JourneyBoundary extends Component {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
+
+function JourneyCards({ reduced }) {
+  return <div className="ct-workflow-list">{steps.map((step,index) => <WorkflowCard key={step.number} step={step} index={index} reduced={reduced}/>)}</div>;
+}
+
+function CinematicJourney() {
+  const track = useRef(null);
+  const frame = useRef(null);
+  const [progress, setProgress] = useState(0);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let pending = 0;
+    function measure() {
+      pending = 0;
+      if (!track.current || !frame.current) return;
+      const box = track.current.getBoundingClientRect();
+      const stickyTop = parseFloat(getComputedStyle(frame.current).top) || 0;
+      const p = journeyProgress(box.top, box.height, frame.current.offsetHeight, stickyTop);
+      setProgress(old => Math.abs(old - p) < .001 ? old : p);
+    }
+    function schedule() {
+      if (!pending) pending = requestAnimationFrame(measure);
+    }
+    schedule();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      if (pending) cancelAnimationFrame(pending);
+    };
+  }, []);
+  const index = journeyStage(progress, steps.length);
+  const step = steps[index];
+  const Icon = step.icon;
+  if (failed) return <JourneyCards reduced={false}/>;
+  return (
+    <div className="ct-cinematic-track" ref={track}>
+      <div className="ct-cinematic-frame" ref={frame}>
+        <div className="ct-cinematic-canvas" aria-hidden="true">
+          <Suspense fallback={<img className="ct-cinematic-loading" src={`/workflow/${artwork[index]}.svg`} alt=""/>}>
+            <JourneyScene progress={progress} onUnavailable={() => setFailed(true)}/>
+          </Suspense>
+        </div>
+        <div className="ct-cinematic-top"><span>● LIVE 3D MODEL</span><span>ILLUSTRATIVE PRODUCT JOURNEY</span></div>
+        <motion.div className={`ct-cinematic-panel ${index % 2 ? "ct-cinematic-right" : ""}`} key={step.number}
+          initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .28 }}>
+          <div className="ct-workflow-number">STAGE {step.number} / 05 <span/></div>
+          <div className="ct-workflow-icon"><Icon size={22} aria-hidden="true"/></div>
+          <h3>{step.title}</h3><p>{step.description}</p>
+          <div className="ct-cinematic-detail">{["01 / Production line", "02 / Digital identity", "03 / Tamper-resistant record", "04 / Authorized handoffs", "05 / Authenticity lookup"][index]}</div>
+        </motion.div>
+        <div className="ct-cinematic-bottom">
+          <div className="ct-cinematic-progress" aria-hidden="true">{steps.map((item,i) => <span key={item.number} className={i <= index ? "ct-cinematic-done" : ""}/>)}</div>
+          <span>SCROLL TO EXPLORE · {step.number}/05</span>
+        </div>
+        <ol className="ct-cinematic-sr">{steps.map(item => <li key={item.number}>{item.title}: {item.description}</li>)}</ol>
+      </div>
+    </div>
+  );
+}
+
 function HowItWorks() {
   const reduced = useReducedMotion();
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 1000px)");
+    const sync = () => setWide(query.matches);
+    const frameId = requestAnimationFrame(sync);
+    query.addEventListener("change", sync);
+    return () => { cancelAnimationFrame(frameId); query.removeEventListener("change", sync); };
+  }, []);
   return (
-    <section id="journey" className="ct-workflow relative overflow-hidden border-t border-white/10 px-6 py-24">
+    <section id="journey" className="ct-workflow relative border-t border-white/10 px-6 py-24">
       <div className="relative mx-auto max-w-7xl">
         <div className="ct-workflow-header">
           <div>
@@ -84,9 +161,7 @@ function HowItWorks() {
             <p className="mt-7 max-w-xl text-sm leading-6 text-white/70">ChainTrace connects every stage of the product journey into one transparent and verifiable record.</p>
           </div>
         </div>
-        <div className="ct-workflow-list">
-          {steps.map((step,index) => <WorkflowCard key={step.number} step={step} index={index} reduced={reduced}/>)}
-        </div>
+        {wide && reduced === false ? <JourneyBoundary fallback={<JourneyCards reduced={false}/>}><CinematicJourney/></JourneyBoundary> : <JourneyCards reduced={reduced}/>}
       </div>
     </section>
   );
