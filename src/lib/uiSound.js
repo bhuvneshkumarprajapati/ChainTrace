@@ -34,12 +34,14 @@ export function createUiSound(createContext) {
       const oscillator = ctx.createOscillator();
       const gain = ctx.createGain();
       const t = ctx.currentTime;
-      oscillator.type = "sine";
-      oscillator.frequency.setValueAtTime(720, t);
-      oscillator.frequency.exponentialRampToValueAtTime(480, t + .09);
+      // A short, quiet cinematic impact: fast pitch drop and tapered bass tail.
+      oscillator.type = "triangle";
+      oscillator.frequency.setValueAtTime(185, t);
+      oscillator.frequency.exponentialRampToValueAtTime(48, t + .16);
       gain.gain.setValueAtTime(.0001, t);
-      gain.gain.exponentialRampToValueAtTime(.035, t + .012);
-      gain.gain.exponentialRampToValueAtTime(.0001, t + .11);
+      gain.gain.exponentialRampToValueAtTime(.055, t + .008);
+      gain.gain.exponentialRampToValueAtTime(.014, t + .055);
+      gain.gain.exponentialRampToValueAtTime(.0001, t + .21);
       oscillator.connect(gain);
       gain.connect(ctx.destination);
       active = oscillator;
@@ -49,7 +51,7 @@ export function createUiSound(createContext) {
         if (active === oscillator) active = null;
       };
       oscillator.start(t);
-      oscillator.stop(t + .12);
+      oscillator.stop(t + .22);
     } catch { /* Browser audio failure must never affect the requested action. */ }
   }
   function dispose() {

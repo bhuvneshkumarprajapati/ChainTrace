@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { useRef } from "react";
+import { motion, useReducedMotion, useInView } from "framer-motion";
 import { Factory, Database, ShieldCheck, Truck, ScanLine } from "lucide-react";
 import "./workflow.css";
 
@@ -45,7 +45,8 @@ const artwork = ["manufacture", "register", "proof", "supply", "verify"];
 
 function WorkflowCard({ step, index, reduced }) {
   const Icon = step.icon;
-  const [replay, setReplay] = useState(0);
+  const artRef = useRef(null);
+  const inView = useInView(artRef, { amount: 0.35, once: false });
   return (
     <motion.article
       className="ct-workflow-card"
@@ -54,8 +55,8 @@ function WorkflowCard({ step, index, reduced }) {
       viewport={{ once: true, amount: 0.18 }}
       transition={{ duration: .48 }}
     >
-      <div className={`ct-workflow-art ct-workflow-art-${index}`}>
-        <div key={replay} className={`ct-workflow-art-motion ${replay > 0 && !reduced ? "ct-workflow-playing" : ""}`}>
+      <div ref={artRef} className={`ct-workflow-art ct-workflow-art-${index}`}>
+        <div className={`ct-workflow-art-motion ${inView && !reduced ? "ct-workflow-playing" : ""}`}>
           <img src={`/workflow/${artwork[index]}.svg`} width="640" height="340" loading="lazy" decoding="async" alt="" />
           <span className="ct-workflow-beam" aria-hidden="true"/>
         </div>
@@ -66,8 +67,6 @@ function WorkflowCard({ step, index, reduced }) {
         <div className="ct-workflow-icon"><Icon size={22} strokeWidth={1.5} aria-hidden="true"/></div>
         <h3>{step.title}</h3>
         <p>{step.description}</p>
-        <button type="button" className="ct-workflow-play" aria-label={`Play ${step.title} illustration`} onClick={() => setReplay(n => n + 1)}>{replay ? "↻ Replay illustration" : "▶ Play illustration"}</button>
-        <span className="ct-workflow-feedback" role="status" key={replay}>{replay > 0 ? (reduced ? "Illustration displayed. Reduced motion is on." : "Illustration replayed.") : ""}</span>
       </div>
     </motion.article>
   );
@@ -84,7 +83,6 @@ function HowItWorks() {
             <h2 className="text-5xl font-medium leading-[.95] tracking-[-.045em] md:text-7xl">From factory<br/><span className="text-[#36e6ad]">to verification.</span></h2>
             <p className="mt-7 max-w-xl text-sm leading-6 text-white/70">ChainTrace connects every stage of the product journey into one transparent and verifiable record.</p>
           </div>
-          <p className="ct-workflow-guide">Tap Play on any card to replay its visual effect. Use the site sound control to mute button sounds.</p>
         </div>
         <div className="ct-workflow-list">
           {steps.map((step,index) => <WorkflowCard key={step.number} step={step} index={index} reduced={reduced}/>)}
