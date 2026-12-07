@@ -60,7 +60,8 @@ test("impact sound uses a bounded short descending pitch and gain envelope", asy
   const {engine,stats}=fixture();
   await engine.play();
   assert.deepEqual(stats.pitch, [[185,0],[48,.16]]);
-  assert.ok(stats.envelope.every(([value]) => value > 0 && value <= .055));
+  assert.ok(stats.envelope.every(([value]) => value > 0 && value <= .16));
+  assert.equal(Math.max(...stats.envelope.map(([value]) => value)), .16);
   assert.equal(stats.envelope.at(-1)[1], .21);
   engine.dispose();
 });
