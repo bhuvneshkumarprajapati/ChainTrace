@@ -1,0 +1,55 @@
+.ct-workflow{background:radial-gradient(ellipse at 50% 25%,#0b2428 0%,#05090b 60%);scroll-margin-top:80px}
+.ct-workflow-header{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap}
+.ct-workflow-list{display:grid;gap:28px;margin-top:56px}
+.ct-workflow-card{display:grid;grid-template-columns:minmax(0,1.14fr) minmax(0,1fr);align-items:stretch;overflow:hidden;position:relative;min-height:300px;background:#081216;border:1px solid #235653;border-radius:12px;box-shadow:0 12px 36px #0005;transition:border-color .25s,box-shadow .25s}
+.ct-workflow-card:hover{border-color:#3bba9c;box-shadow:0 14px 42px #1bd8a014}
+.ct-workflow-card:nth-child(even){grid-template-columns:minmax(0,1fr) minmax(0,1.14fr)}
+.ct-workflow-card:nth-child(even) .ct-workflow-art{grid-column:2;grid-row:1}.ct-workflow-card:nth-child(even) .ct-workflow-copy{grid-column:1;grid-row:1;text-align:right;align-items:flex-end}
+.ct-workflow-art{position:relative;min-width:0;display:flex;align-items:center;overflow:hidden;background:#071014}
+.ct-workflow-art-motion{width:100%;position:relative;overflow:hidden;isolation:isolate}
+.ct-workflow-art img{width:100%;height:auto;display:block;object-fit:contain}
+.ct-workflow-art-label{position:absolute;left:14px;bottom:12px;color:#9cc5be;background:#061216d9;padding:5px 8px;border-radius:4px;font-size:9px;letter-spacing:.12em;pointer-events:none}
+.ct-workflow-beam{position:absolute;left:6%;right:6%;top:18%;height:2px;background:linear-gradient(90deg,transparent,#7dffe0,transparent);box-shadow:0 0 18px #42f6c8;opacity:0;pointer-events:none;animation:ct-scan 2.8s ease-in-out 1}
+.ct-workflow-art-4 .ct-workflow-beam{left:51%;right:21%;top:26%}
+.ct-workflow-still{animation:none}
+@keyframes ct-scan{0%,100%{opacity:0;transform:translateY(0)}20%{opacity:.75}75%{opacity:.6;transform:translateY(95px)}}
+.ct-workflow-copy{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-width:0;padding:clamp(22px,4vw,48px);gap:14px}
+.ct-workflow-number{display:flex;align-items:center;gap:12px;font-size:11px;font-weight:700;letter-spacing:.2em;color:#36e6ad}.ct-workflow-number span{display:block;width:34px;height:1px;background:#36e6ad66}
+.ct-workflow-icon{display:grid;place-items:center;width:48px;height:48px;border:1px solid #36e6ad44;background:#36e6ad10;color:#36e6ad;border-radius:6px}
+.ct-workflow-copy h3{font-size:clamp(23px,2.6vw,34px);font-weight:500;line-height:1.1;color:#f5ffff;letter-spacing:-.03em}
+.ct-workflow-copy p{font-size:14px;color:#b9c9cc;line-height:1.7;max-width:440px}
+@media(max-width:767px){.ct-workflow-list{gap:20px;margin-top:36px}.ct-workflow-card,.ct-workflow-card:nth-child(even){grid-template-columns:minmax(0,1fr);min-height:0}.ct-workflow-card:nth-child(even) .ct-workflow-art{grid-column:1;grid-row:1}.ct-workflow-card:nth-child(even) .ct-workflow-copy{grid-column:1;grid-row:2;text-align:left;align-items:flex-start}.ct-workflow-copy{padding:24px}.ct-workflow-art-label{font-size:8px}.ct-workflow-header{align-items:flex-start}}
+@media(prefers-reduced-motion:reduce){.ct-workflow-card{transition:none}.ct-workflow-beam{animation:none}}
+
+/* Finite automatic artwork effects restart when a card re-enters the viewport. */
+.ct-workflow-beam{animation:none}
+.ct-workflow-playing .ct-workflow-beam{animation:ct-replay-beam 2.4s ease-in-out 1}
+.ct-workflow-playing img{animation:ct-replay-art 2.4s ease-in-out 1;transform-origin:center}
+.ct-workflow-art-0 .ct-workflow-playing img{transform-origin:75% 64%}
+.ct-workflow-art-1 .ct-workflow-playing img{transform-origin:30% 45%}
+.ct-workflow-art-2 .ct-workflow-playing img{animation-name:ct-replay-proof}
+.ct-workflow-art-3 .ct-workflow-playing img{transform-origin:65% 75%}
+.ct-workflow-art-4 .ct-workflow-playing img{transform-origin:62% 50%}
+@keyframes ct-replay-art{0%,100%{transform:scale(1);filter:brightness(1)}45%{transform:scale(1.055);filter:brightness(1.2)}}
+@keyframes ct-replay-proof{0%,100%{transform:scale(1);filter:brightness(1)}45%{transform:scale(1.045);filter:brightness(1.4) saturate(1.15)}}
+@keyframes ct-replay-beam{0%{opacity:0;top:18%}20%{opacity:.8}75%{opacity:.8;top:76%}100%{opacity:0;top:82%}}
+@media(prefers-reduced-motion:reduce){.ct-workflow-playing img,.ct-workflow-playing .ct-workflow-beam{animation:none}}
+
+/* Scroll controls the camera and the physical assembly; no scroll hijack. */
+.ct-cinematic-track{position:relative;height:430vh;margin-top:48px}
+.ct-cinematic-frame{position:sticky;top:82px;height:calc(100vh - 106px);min-height:440px;max-height:1000px;border:1px solid #28756b;border-radius:16px;overflow:hidden;background:radial-gradient(ellipse at 50% 55%,#143d40,#061012 72%);isolation:isolate;box-shadow:0 22px 60px #0006}
+.ct-cinematic-canvas{position:absolute;inset:0;pointer-events:none}
+.ct-cinematic-loading{width:100%;height:100%;object-fit:contain}
+.ct-cinematic-top,.ct-cinematic-bottom{position:absolute;left:22px;right:22px;display:flex;align-items:center;justify-content:space-between;gap:20px;color:#a8d7ca;font:600 10px/1.4 system-ui;letter-spacing:.16em;pointer-events:none}
+.ct-cinematic-top{top:20px}.ct-cinematic-top span:first-child{color:#77ffda}
+.ct-cinematic-bottom{bottom:22px}
+.ct-cinematic-panel{position:absolute;left:24px;bottom:64px;width:min(31%,330px);padding:24px;display:grid;gap:12px;background:linear-gradient(145deg,#0d2226f5,#071316ed);border:1px solid #43b49d85;border-radius:12px;box-shadow:0 10px 40px #0007;backdrop-filter:blur(14px)}
+.ct-cinematic-panel.ct-cinematic-right{left:auto;right:24px}
+.ct-cinematic-panel h3{font-size:clamp(22px,2.5vw,32px);font-weight:500;line-height:1.08;color:#f4ffff}
+.ct-cinematic-panel p{font-size:13px;line-height:1.65;color:#c5d5d5}
+.ct-cinematic-detail{border-top:1px solid #43b49d38;padding-top:12px;color:#82f7d6;font-size:11px;letter-spacing:.08em}
+.ct-cinematic-progress{display:flex;gap:6px;flex:1;max-width:260px}
+.ct-cinematic-progress span{height:3px;flex:1;border-radius:4px;background:#417b7760}
+.ct-cinematic-progress .ct-cinematic-done{background:#49e9ba;box-shadow:0 0 8px #49e9ba88}
+.ct-cinematic-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+@media(max-height:600px){.ct-cinematic-frame{min-height:0}.ct-cinematic-panel{padding:12px;gap:6px;bottom:48px}.ct-cinematic-panel .ct-workflow-icon,.ct-cinematic-detail{display:none}.ct-cinematic-panel p{font-size:11px}}
