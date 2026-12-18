@@ -127,6 +127,8 @@ async function main(){
  const row=await Product.findOne({productId:"SIGNED-A"}),chain=await contract.getProduct("SIGNED-A");
  assert.equal(String(row.currentOwner),String(winner.user._id));assert.equal(lower(chain.manufacturer),lower(winner.wallet.address));assert.equal(row.productHash,chain.productHash);
  const transfer={kind:"TRANSFER_PRODUCT",productId:"SIGNED-A",toUser:String(v._id),location:"Warehouse",password};
+ // A numeric recipient must not be cast into a valid BSON ObjectId.
+ await api("/prepare",{...transfer,toUser:42},winner.token,400);
  await api("/prepare",transfer,token2,400); // recipient cannot transfer to itself
  await api("/prepare",transfer,winner.token===token?token3:token,409); // non-owner manufacturer
  await api("/prepare",{...transfer,toUser:String(winner.user._id)},winner.token,400);
@@ -139,6 +141,14 @@ async function main(){
  const result=await Product.findOne({productId:"SIGNED-A"}),state=await contract.getProduct("SIGNED-A");
  assert.equal(String(result.currentOwner),String(v._id));assert.equal(String(result.manufacturer),String(winner.user._id));
  assert.equal(result.status,"IN_TRANSIT");assert.equal(lower(state.currentOwner),lower(receiver.address));
+ assert.equal(result.location,transfer.location);
+ assert.equal(result.registrationLocation,reg.location);
+ assert.equal(result.productHash,row.productHash);
+ const handoff=await Event.findOne({product:result._id,eventType:"TRANSFERRED",blockchainTxHash:moved.hash}).lean();
+ assert.ok(handoff,"Transfer must reference the original product and confirmed transaction");
+ assert.ok(handoff.fromUser.equals(winner.user._id));
+ assert.ok(handoff.toUser.equals(v._id));
+ assert.equal(handoff.location,result.location);
  assert.equal(await Event.countDocuments(),2);assert.equal(await Transaction.countDocuments(),2);
  assert.equal(await Audit.countDocuments({action:{$in:["PRODUCT_REGISTERED","PRODUCT_TRANSFERRED"]}}),2);
  assert.equal(await Reservation.countDocuments({kind:{$in:["PRODUCT","SIGNER"]}}),0);
