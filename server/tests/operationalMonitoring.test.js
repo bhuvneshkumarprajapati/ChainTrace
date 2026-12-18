@@ -1,6 +1,6 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),http=require("node:http");
-const {createMetrics,createIncidents,createProbe,createHealth,configuredRpcProbe,createShutdown}=require("../src/services/operationalMonitoring");
+const {createMetrics,createIncidents,createProbe,createHealth,mongoPing,configuredRpcProbe,createShutdown}=require("../src/services/operationalMonitoring");
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 test("metrics use fixed categories, bounded buckets and no identifying fields",()=>{
  const m=createMetrics();for(let i=0;i<1000;i++)m.record({route:"private-"+i,requestId:"secret",status:503,completed:true,durationMs:300});
@@ -13,6 +13,45 @@ test("single flight and timeout retain outstanding slot; cached samples do not i
  assert.deepEqual(await Promise.all(Array.from({length:20},()=>p.check())),Array(20).fill("unavailable"));assert.equal(calls,1);now=100;assert.equal(await p.check(),"unavailable");assert.equal(calls,1);release(false);await wait(0);
  const second=p.check();await wait(0);release(false);assert.equal(await second,"unavailable");await wait(0);assert.equal(events.length,1);assert.equal(events[0].event,"dependency_incident_open");
  now=200;const third=p.check();await wait(0);release(true);assert.equal(await third,"healthy");await wait(0);assert.equal(events[1].event,"dependency_incident_resolved");p.stop();assert.equal(await p.check(),"unavailable");
+});
+test("a stalled MongoDB ping is cancelled before the outer deadline and the next probe can run",async()=>{
+ const events=[],incidents=createIncidents(e=>events.push(e));
+ const signals=[];
+ const conn={readyState:1,db:{command:async(command,{signal})=>{
+  assert.deepEqual(command,{ping:1});
+  signals.push(signal);
+  if(signals.length>2)return {ok:1};
+  return new Promise((_,reject)=>signal.addEventListener("abort",()=>reject(signal.reason),{once:true}));
+ }}};
+ const health=createHealth({database:signal=>mongoPing(conn,signal),observe:incidents.observe,ttlMs:0,timeoutMs:3000});
+ try{
+  for(let i=0;i<2;i++){
+   assert.equal((await health.check()).database,"unavailable");
+   assert.equal(signals.length,i+1);
+   assert.equal(signals[i].reason.name,"TimeoutError");
+   await wait(0);
+  }
+  assert.equal((await health.check()).database,"healthy");
+  assert.deepEqual(events.map(e=>[e.dependency,e.event]),[
+   ["database","dependency_incident_open"],["database","dependency_incident_resolved"]
+  ]);
+ }finally{health.stop();}
+});
+test("stopping health checks cancels the MongoDB command without reporting an incident",async()=>{
+ const seen=[];
+ let signal;
+ const conn={readyState:1,db:{command:(_,options)=>{
+  signal=options.signal;
+  return new Promise((_,reject)=>signal.addEventListener("abort",()=>reject(signal.reason),{once:true}));
+ }}};
+ const health=createHealth({database:s=>mongoPing(conn,s),observe:(...args)=>seen.push(args)});
+ const pending=health.check();
+ await wait(0);
+ assert.equal(signal.aborted,false);
+ health.stop();
+ assert.equal(signal.aborted,true);
+ assert.equal((await pending).database,"unavailable");
+ assert.deepEqual(seen,[]);
 });
 test("RPC disabled by default and fails closed on non-loopback fixture configuration",async()=>{
  assert.equal(configuredRpcProbe({}),null);

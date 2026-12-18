@@ -22,7 +22,7 @@ const PORT = process.env.PORT || 5000;
 const metrics=createMetrics();
 const emit=event=>console.log(JSON.stringify(event));
 const incidents=createIncidents(emit);
-const health=createHealth({database:()=>mongoPing(mongoose.connection),rpc:configuredRpcProbe(),observe:incidents.observe});
+const health=createHealth({database:signal=>mongoPing(mongoose.connection,signal),rpc:configuredRpcProbe(),observe:incidents.observe});
 let draining=false;
 
 // ====================
