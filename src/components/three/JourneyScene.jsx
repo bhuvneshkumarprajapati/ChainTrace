@@ -81,7 +81,7 @@ function Supply({ vehicle }) {
 }
 function Verify({ phone, scan }) {
   return <Platform><Product p={[-1.7,0,.2]} scale={2.05}/><Ring p={[-1.7,.055,.2]} r={1.2}/>
-    <group ref={phone} position={[1.25,1.7,.5]} rotation={[0,-.25,-.08]}>
+    <group ref={phone} position={[1.25,1.7,.5]} rotation={[0,.50,-.08]}>
       <Box s={[1.55,3,.22]} c="#091b23"/><Box p={[0,0,.125]} s={[1.39,2.78,.035]} c="#15474b"/>
       <Box p={[0,.99,.15]} s={[.92,.09,.025]} c={mint} glow/><QR p={[0,.34,.16]} scale={1.0}/>
       <group ref={scan}><Box p={[0,.34,.21]} s={[1.2,.035,.035]} c={mint} glow/></group>
@@ -112,7 +112,7 @@ function World({ progress, onUnavailable }) {
     if(stack.current)stack.current.position.y=Math.sin(Math.min(1,Math.abs(p-1))*Math.PI)*.38;
     if(blocks.current)blocks.current.rotation.y=(p-2)*.13;
     if(vehicle.current)vehicle.current.position.x=.5+Math.min(1,Math.max(-1,p-3))*.8;
-    if(phone.current)phone.current.rotation.y=-.25+(p-4)*.12;
+    if(phone.current)phone.current.rotation.y=.50+(p-4)*.12;
     if(scan.current)scan.current.position.y=Math.sin((p-3)*Math.PI*2)*.39;
     // Perspective camera glides through the whole chain; scroll position is the clock.
     const angle=.68+progress*.26;
@@ -125,7 +125,6 @@ function World({ progress, onUnavailable }) {
     <color attach="background" args={["#081417"]}/><fog attach="fog" args={["#081417",20,44]}/>
     <ambientLight intensity={1.45}/><directionalLight position={[3,9,5]} color="#c1fff2" intensity={2.1}/><directionalLight position={[-4,4,-6]} color="#30e4bc" intensity={1.6}/>
     <mesh rotation={[-Math.PI/2,0,0]} position={[22,-.36,0]}><planeGeometry args={[72,28]}/><meshStandardMaterial color="#081a1e" roughness={.82} metalness={.12}/></mesh>
-    <gridHelper args={[64,64,"#194b4d","#123337"]} position={[22,-.35,0]}/>
     <group position={[0,0,0]}><Factory roof={roof} belt={belt}/></group>
     <group position={[11,0,0]}><Register stack={stack}/></group>
     <group position={[22,0,0]}><Proof blocks={blocks}/></group>
