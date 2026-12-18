@@ -1,6 +1,7 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion, useInView } from "framer-motion";
 import { Factory, Database, ShieldCheck, Truck, ScanLine } from "lucide-react";
+import SceneBoundary from "../components/three/SceneBoundary";
 import "./workflow.css";
 import { journeyProgress, journeyStage } from "../lib/journeyProgress";
 const JourneyScene = lazy(() => import("../components/three/JourneyScene"));
@@ -72,12 +73,6 @@ function WorkflowCard({ step, index, reduced }) {
       </div>
     </motion.article>
   );
-}
-
-class JourneyBoundary extends Component {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true }; }
-  render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
 function JourneyCards({ reduced }) {
@@ -161,7 +156,7 @@ function HowItWorks() {
             <p className="mt-7 max-w-xl text-sm leading-6 text-white/70">ChainTrace connects every stage of the product journey into one transparent and verifiable record.</p>
           </div>
         </div>
-        {wide && reduced === false ? <JourneyBoundary fallback={<JourneyCards reduced={false}/>}><CinematicJourney/></JourneyBoundary> : <JourneyCards reduced={reduced}/>}
+        {wide && reduced === false ? <SceneBoundary fallback={<JourneyCards reduced={false}/>}><CinematicJourney/></SceneBoundary> : <JourneyCards reduced={reduced}/>}
       </div>
     </section>
   );

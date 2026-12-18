@@ -10,7 +10,7 @@ function Box({ p=[0,0,0], s=[1,1,1], c=metal, glow=false, opacity=1, rotation=[0
 function Cylinder({ p, r=.3, h=1, c=metal, glow=false, rotation=[0,0,0] }) {
   return <mesh position={p} rotation={rotation}><cylinderGeometry args={[r,r,h,32]}/><meshStandardMaterial color={c} metalness={.55} roughness={.3} emissive={glow?c:"#000000"} emissiveIntensity={glow?1.5:0}/></mesh>;
 }
-function Ring({ p, r=1, c={mint} }) {
+function Ring({ p, r=1, c=mint }) {
   return <mesh position={p} rotation={[-Math.PI/2,0,0]}><torusGeometry args={[r,.018,8,80]}/><meshBasicMaterial color={c}/></mesh>;
 }
 function Platform({ children }) {
@@ -133,12 +133,10 @@ function World({ progress, onUnavailable }) {
     <group position={[44,0,0]}><Verify phone={phone} scan={scan}/></group>
   </>;
 }
-function NoWebGL({ onUnavailable }) {
-  useEffect(()=>{onUnavailable();},[onUnavailable]);
-  return null;
-}
+// R3F mounts canvas fallback children even on healthy WebGL canvases.
+// SceneBoundary handles creation errors and World handles context loss.
 export default function JourneyScene({ progress,onUnavailable }) {
-  return <Canvas camera={{fov:43,near:.1,far:85,position:[7,7,10]}} dpr={[1,1.5]} frameloop="demand" gl={{antialias:true,powerPreference:"low-power"}} fallback={<NoWebGL onUnavailable={onUnavailable}/>}>
+  return <Canvas camera={{fov:43,near:.1,far:85,position:[7,7,10]}} dpr={[1,1.5]} frameloop="demand" gl={{antialias:true,powerPreference:"low-power"}}>
     <World progress={progress} onUnavailable={onUnavailable}/>
   </Canvas>;
 }

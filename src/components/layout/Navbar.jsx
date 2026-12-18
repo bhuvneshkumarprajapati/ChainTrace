@@ -61,7 +61,7 @@ function Navbar() {
           />
 
           <NavLink
-            href="/"
+            href="/#journey"
             text="Workflow"
           />
 
@@ -179,7 +179,7 @@ function Navbar() {
               />
 
               <MobileLink
-                href="/"
+                href="/#journey"
                 text="Workflow"
                 closeMenu={() => setOpen(false)}
               />

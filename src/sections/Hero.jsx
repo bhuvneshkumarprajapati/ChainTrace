@@ -1,6 +1,7 @@
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { ArrowUpRight, ShieldCheck } from "lucide-react";
 import BlockchainScene from "../components/three/BlockchainScene";
+import SceneBoundary from "../components/three/SceneBoundary";
 
 function Hero() {
   return (
@@ -135,6 +136,7 @@ function Stat({ value, label }) {
 /* BLOCKCHAIN VISUAL */
 
 function BlockchainVisual() {
+  const reduced = useReducedMotion();
 
   const nodes = [
     {
@@ -163,7 +165,11 @@ function BlockchainVisual() {
 
       {/* 3D BLOCKCHAIN */}
       <div className="absolute inset-0">
-        <BlockchainScene />
+        {!reduced && (
+          <SceneBoundary fallback={null}>
+            <BlockchainScene />
+          </SceneBoundary>
+        )}
       </div>
 
       {/* GRID */}
@@ -183,7 +189,7 @@ function BlockchainVisual() {
 
       {/* CENTER BLOCKCHAIN */}
       <motion.div
-        animate={{
+        animate={reduced ? undefined : {
           scale: [1, 1.05, 1],
           boxShadow: [
             "0 0 20px rgba(54,230,173,0.05)",
@@ -220,7 +226,7 @@ function BlockchainVisual() {
         <motion.div
           key={node.label}
           className={`absolute ${node.className}`}
-          animate={{
+          animate={reduced ? undefined : {
             y: [0, -7, 0],
           }}
           transition={{
