@@ -74,6 +74,17 @@ test("ChainTrace journey in Chrome", { skip, timeout: 100000 }, async t => {
     assert.ok(await execute("return document.documentElement.scrollWidth <= innerWidth"), "Horizontal overflow");
   }
 
+  // Click at the visible surface to catch pointer-event and stacking regressions.
+  async function clickCenter(execute, emulate, selector) {
+    const point = await execute(`
+      const rect = document.querySelector(arguments[0]).getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    `, selector);
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await emulate("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+    }
+  }
+
   async function assertStillNetwork(execute) {
     const positions = () => execute(`
       return Array.from(document.querySelectorAll('[data-circle-network] .network-packet[cx][cy]'),
@@ -106,6 +117,26 @@ test("ChainTrace journey in Chrome", { skip, timeout: 100000 }, async t => {
       assert.ok(await ready(), "3D scene disappeared on scroll");
     }
     t.diagnostic("Desktop WebGL2, Workflow link and all five stages in both directions passed");
+    const atStage = i => execute(`
+      const track = document.querySelector('.ct-cinematic-track');
+      const frame = document.querySelector('.ct-cinematic-frame');
+      const expectedTop = parseFloat(getComputedStyle(frame).top)
+        - (track.offsetHeight - frame.offsetHeight) * arguments[0] / 4;
+      return Math.abs(track.getBoundingClientRect().top - expectedTop) < 2 &&
+        document.querySelector('.ct-cinematic-panel h3')?.textContent === arguments[1] &&
+        document.querySelectorAll('.ct-cinematic-progress button')[arguments[0]]?.getAttribute('aria-current') === 'step';
+    `, i, stages[i]);
+    await until(() => atStage(0), "Journey did not return to the start");
+    for (let i = 1; i < stages.length; i++) {
+      await clickCenter(execute, emulate, i === 2 ? ".ct-cinematic-canvas" : ".ct-cinematic-panel h3");
+      await until(() => atStage(i), "Click did not reach " + stages[i]);
+    }
+    assert.equal(await execute("return location.pathname"), "/", "Stage five must wait for an explicit click");
+    assert.equal(await execute("return document.querySelector('.ct-cinematic-frame a.ct-stage-action')?.pathname"), "/verify");
+    await clickCenter(execute, emulate, ".ct-cinematic-progress button:nth-child(2)");
+    await until(() => atStage(1), "Progress buttons must allow jumping back");
+    assert.ok(await ready(), "Clicking must preserve the 3D scene");
+    t.diagnostic("Journey clicks, verification link and progress navigation passed");
     await emulate("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     await reload();
     await until(() => execute("return matchMedia('(prefers-reduced-motion: reduce)').matches"), "Reduced motion inactive");
@@ -126,7 +157,13 @@ test("ChainTrace journey in Chrome", { skip, timeout: 100000 }, async t => {
     await reload();
     await until(() => execute("return innerWidth === 390 && !matchMedia('(prefers-reduced-motion: reduce)').matches"), "Mobile viewport inactive");
     await cards(execute);
-    t.diagnostic("Mobile layout passed");
+    await execute("document.querySelector('.ct-workflow-card').scrollIntoView({ block: 'center', behavior: 'instant' })");
+    await clickCenter(execute, emulate, ".ct-workflow-card h3");
+    await until(() => execute("return document.activeElement === document.querySelectorAll('.ct-workflow-card .ct-stage-action')[1]"), "Card did not focus the next stage");
+    await execute("document.querySelector('.ct-workflow-card:last-child').scrollIntoView({ block: 'center', behavior: 'instant' })");
+    await clickCenter(execute, emulate, ".ct-workflow-card:last-child h3");
+    await until(() => execute(`return location.pathname === '/verify' && !!document.querySelector('input[placeholder="CT-2026-XXXX"]')`), "Verify Product must open the public lookup form");
+    t.diagnostic("Mobile layout and product verification passed");
   });
   await browse(["--disable-webgl"], async execute => {
     assert.equal(await execute("return !!document.createElement('canvas').getContext('webgl2')"), false);
