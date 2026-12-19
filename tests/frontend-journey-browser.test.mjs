@@ -74,6 +74,19 @@ test("ChainTrace journey in Chrome", { skip, timeout: 100000 }, async t => {
     assert.ok(await execute("return document.documentElement.scrollWidth <= innerWidth"), "Horizontal overflow");
   }
 
+  async function assertStillNetwork(execute) {
+    const positions = () => execute(`
+      return Array.from(document.querySelectorAll('[data-circle-network] .network-packet[cx][cy]'),
+        dot => [dot.getAttribute('cx'), dot.getAttribute('cy')]);
+    `);
+    await until(async () => (await positions()).length === 10, "Static network was not drawn");
+    const start = await positions();
+    for (let sample = 0; sample < 3; sample++) {
+      await delay(100);
+      assert.deepEqual(await positions(), start, "Paused hero packets must stay still");
+    }
+  }
+
   await browse(["--use-angle=swiftshader", "--enable-unsafe-swiftshader"], async (execute, emulate, reload) => {
     const ready = () => execute(`
       const canvas = document.querySelector('#journey canvas[data-engine]');
@@ -100,10 +113,12 @@ test("ChainTrace journey in Chrome", { skip, timeout: 100000 }, async t => {
     const play = 'button[aria-label="Play circle animation"]';
     const pause = 'button[aria-label="Pause circle animation"]';
     await until(() => execute("return !!document.querySelector(arguments[0]) && !!document.querySelector('[data-circle-network]')", play), "Static hero missing");
+    await assertStillNetwork(execute);
     await execute("document.querySelector(arguments[0]).click()", play);
     await until(() => execute("return !!document.querySelector('main section:first-child canvas[data-engine]')"), "Hero did not resume");
     await execute("document.querySelector(arguments[0]).click()", pause);
     await until(() => execute("return !!document.querySelector('[data-circle-network]') && !document.querySelector('main canvas')"), "Hero did not pause");
+    await assertStillNetwork(execute);
     await cards(execute);
     t.diagnostic("Reduced motion passed");
     await emulate("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
