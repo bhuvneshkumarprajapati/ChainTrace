@@ -18,7 +18,7 @@ async function main(){
   server=http.createServer(async(req,res)=>{calls++;let raw="";for await(const c of req)raw+=c;assert.deepEqual(JSON.parse(raw),{jsonrpc:"2.0",id:1,method:"eth_chainId",params:[]});if(mode==="hang")return;if(mode==="outage"){res.statusCode=503;res.end("fixture failure");return;}if(mode==="redirect"){res.writeHead(302,{Location:"http://127.0.0.1:1/"});res.end();return;}if(mode==="oversize"){res.end("x".repeat(9000));return;}res.setHeader("content-type","application/json");res.end(JSON.stringify({jsonrpc:"2.0",id:1,result:mode==="wrong"?"0x1":"0x7a69"}));});
   await new Promise(r=>server.listen(0,"127.0.0.1",r));
   const rpc=configuredRpcProbe({...process.env,CHAINTRACE_RPC_HEALTH_ENABLED:"true",SEPOLIA_RPC_URL:"http://127.0.0.1:"+server.address().port+"/"}),events=[],inc=createIncidents(e=>events.push(e));
-  health=createHealth({database:()=>mongoPing(conn),rpc,observe:inc.observe,timeoutMs:1500,ttlMs:0});
+  health=createHealth({database:signal=>mongoPing(conn,signal),rpc,observe:inc.observe,timeoutMs:1500,ttlMs:0});
   const delay=ms=>new Promise(r=>setTimeout(r,ms)),sample=async()=>{const t=performance.now(),result=await health.check();assert(performance.now()-t<3500);await delay(20);return result;};
   assert.deepEqual(await sample(),{database:"healthy",rpc:"healthy"});
   mode="outage";assert.equal((await sample()).rpc,"unavailable");assert.equal((await sample()).rpc,"unavailable");assert.equal(events.filter(e=>e.event==="dependency_incident_open"&&e.dependency==="rpc").length,1);

@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "prebuild": "node --test tests/frontend-logging.test.mjs",
+    "prebuild": "node --test tests/frontend-logging.test.mjs tests/frontend-ui-sound.test.mjs tests/frontend-journey-progress.test.mjs",
     "build": "vite build",
+    "postbuild": "node --test tests/frontend-journey-browser.test.mjs",
     "lint": "eslint .",
     "preview": "vite preview"
   },

@@ -49,10 +49,14 @@ function createHealth({database,rpc,observe=()=>{},timeoutMs=1500,ttlMs=10000,cl
  const chain=createProbe(rpc,{timeoutMs,ttlMs,clock,observe:s=>observe("rpc",s)});
  return {async check(){const [database,rpc]=await Promise.all([db.check(),chain.check()]);return {database,rpc};},stop(){db.stop();chain.stop();}};
 }
-async function mongoPing(connection){
+async function mongoPing(connection,probeSignal){
  if(connection.readyState!==1||!connection.db)return false;
- // Driver CSOT bounds pool checkout, server selection and command duration.
- const result=await connection.db.command({ping:1},{timeoutMS:1000});
+ // Driver 7.9 ignores timeoutMS. Cancel the command itself so a stalled
+ // ping releases the single-flight slot before the next health check.
+ const deadline=AbortSignal.timeout(1000);
+ const signal=probeSignal?AbortSignal.any([probeSignal,deadline]):deadline;
+ signal.throwIfAborted();
+ const result=await connection.db.command({ping:1},{signal});
  return result?.ok===1&&connection.readyState===1;
 }
 async function readLimited(response){

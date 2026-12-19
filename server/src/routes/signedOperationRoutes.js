@@ -228,7 +228,7 @@ async function reconcile(req,chain,recover=false){
     registrationLocation:i.details.location,blockchainTxHash:hash,blockchainNetwork:"Hardhat",qrCode:i.productId}],{session});
   }else{
    p=await Product.findOneAndUpdate({_id:i.productRecord,currentOwner:i.actor,productHash:i.productHash},
-    {$set:{currentOwner:i.recipient,location:i.details.location,status:i.recipientRole==="CUSTOMER"?"DELIVERED":"IN_TRANSIT"}},{session,new:true});
+    {$set:{currentOwner:i.recipient,location:i.details.location,status:i.recipientRole==="CUSTOMER"?"DELIVERED":"IN_TRANSIT"}},{session,returnDocument:"after"});
    if(!p)throw fail("Product changed");
   }
   await Event.create([{product:p._id,eventType:register?"MANUFACTURED":i.recipientRole==="CUSTOMER"?"DELIVERED":"TRANSFERRED",
