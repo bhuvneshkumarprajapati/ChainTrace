@@ -80,6 +80,7 @@ test("ChainTrace journey in Chrome", { skip, timeout: 100000 }, async t => {
       return !!canvas && canvas.width > 0 && !canvas.getContext('webgl2').isContextLost();
     `);
     await until(ready, "Working WebGL2 should keep the desktop journey mounted");
+    await until(() => execute("return !!document.querySelector('main section:first-child canvas[data-engine]')"), "Original hero canvas missing");
     assert.equal(await execute("return document.querySelector('nav a[href=\"/#journey\"]')?.hash"), "#journey");
     for (const i of [0, 1, 2, 3, 4, 3, 2, 1, 0]) {
       await execute(`
@@ -96,6 +97,14 @@ test("ChainTrace journey in Chrome", { skip, timeout: 100000 }, async t => {
     await reload();
     await until(() => execute("return matchMedia('(prefers-reduced-motion: reduce)').matches"), "Reduced motion inactive");
     await cards(execute);
+    const play = 'button[aria-label="Play circle animation"]';
+    const pause = 'button[aria-label="Pause circle animation"]';
+    await until(() => execute("return !!document.querySelector(arguments[0]) && !!document.querySelector('[data-circle-network]')", play), "Static hero missing");
+    await execute("document.querySelector(arguments[0]).click()", play);
+    await until(() => execute("return !!document.querySelector('main section:first-child canvas[data-engine]')"), "Hero did not resume");
+    await execute("document.querySelector(arguments[0]).click()", pause);
+    await until(() => execute("return !!document.querySelector('[data-circle-network]') && !document.querySelector('main canvas')"), "Hero did not pause");
+    await cards(execute);
     t.diagnostic("Reduced motion passed");
     await emulate("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await emulate("Emulation.setEmulatedMedia", { features: [] });
@@ -108,6 +117,14 @@ test("ChainTrace journey in Chrome", { skip, timeout: 100000 }, async t => {
     assert.equal(await execute("return !!document.createElement('canvas').getContext('webgl2')"), false);
     await until(() => execute("return !!document.querySelector('h1') && !document.querySelector('main canvas')"), "WebGL failure should preserve the homepage");
     await cards(execute);
+    await until(() => execute(`
+      const svg = document.querySelector('[data-circle-network]');
+      return svg?.querySelectorAll('.network-node').length === 7 &&
+        svg.querySelectorAll('.network-packet[cx]').length === 10;
+    `), "Circle network missing without WebGL");
+    const position = () => execute("return document.querySelector('.network-packet').getAttribute('cx')");
+    const start = await position();
+    await until(async () => (await position()) !== start, "Hero packets stopped moving without WebGL");
     t.diagnostic("WebGL disabled fallback passed");
   });
 });
