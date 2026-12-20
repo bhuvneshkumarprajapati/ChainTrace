@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion, useInView } from "framer-motion";
-import { Factory, Database, ShieldCheck, Truck, ScanLine } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Factory, Database, ShieldCheck, Truck, ScanLine } from "lucide-react";
 import SceneBoundary from "../components/three/SceneBoundary";
 import "./workflow.css";
 import { journeyProgress, journeyStage } from "../lib/journeyProgress";
@@ -46,7 +46,35 @@ const steps = [
 
 const artwork = ["manufacture", "register", "proof", "supply", "verify"];
 
-function WorkflowCard({ step, index, reduced }) {
+// One native control covers the card and its illustration. Only an explicit
+// activation of the last stage opens the verification page.
+function StageAction({ index, onAdvance, actionRef }) {
+  const next = steps[index + 1];
+  if (!next) {
+    return <a className="ct-stage-action" ref={actionRef} href="/verify" aria-label="Verify now, open product verification" />;
+  }
+  return (
+    <button
+      className="ct-stage-action"
+      type="button"
+      ref={actionRef}
+      aria-label={`Next stage, ${next.title}`}
+      onClick={() => onAdvance(index + 1)}
+    />
+  );
+}
+
+function StageHint({ index }) {
+  const last = index === steps.length - 1;
+  const Arrow = last ? ArrowUpRight : ArrowRight;
+  return (
+    <span className="ct-stage-hint" aria-hidden="true">
+      {last ? "Verify now" : "Next stage"} <Arrow size={16} />
+    </span>
+  );
+}
+
+function WorkflowCard({ step, index, reduced, onAdvance, actionRef }) {
   const Icon = step.icon;
   const artRef = useRef(null);
   const inView = useInView(artRef, { amount: 0.35, once: false });
@@ -58,6 +86,7 @@ function WorkflowCard({ step, index, reduced }) {
       viewport={{ once: true, amount: 0.18 }}
       transition={{ duration: .48 }}
     >
+      <StageAction index={index} onAdvance={onAdvance} actionRef={actionRef} />
       <div ref={artRef} className={`ct-workflow-art ct-workflow-art-${index}`}>
         <div className={`ct-workflow-art-motion ${inView && !reduced ? "ct-workflow-playing" : ""}`}>
           <img src={`/workflow/${artwork[index]}.svg`} width="640" height="340" loading="lazy" decoding="async" alt="" />
@@ -70,18 +99,53 @@ function WorkflowCard({ step, index, reduced }) {
         <div className="ct-workflow-icon"><Icon size={22} strokeWidth={1.5} aria-hidden="true"/></div>
         <h3>{step.title}</h3>
         <p>{step.description}</p>
+        <StageHint index={index} />
       </div>
     </motion.article>
   );
 }
 
 function JourneyCards({ reduced }) {
-  return <div className="ct-workflow-list">{steps.map((step,index) => <WorkflowCard key={step.number} step={step} index={index} reduced={reduced}/>)}</div>;
+  const actions = useRef([]);
+  function advance(index) {
+    const target = actions.current[index];
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "center", behavior: reduced ? "instant" : "smooth" });
+  }
+  return (
+    <div className="ct-workflow-list">
+      {steps.map((step, index) => (
+        <WorkflowCard
+          key={step.number}
+          step={step}
+          index={index}
+          reduced={reduced}
+          onAdvance={advance}
+          actionRef={element => { actions.current[index] = element; }}
+        />
+      ))}
+    </div>
+  );
+}
+
+function trackMetrics(track, frame) {
+  const { top, height } = track.getBoundingClientRect();
+  const stickyTop = parseFloat(getComputedStyle(frame).top) || 0;
+  return { top, height, stickyTop, frameHeight: frame.offsetHeight };
 }
 
 function CinematicJourney() {
   const track = useRef(null);
   const frame = useRef(null);
+  // The last stage swaps the next button for a link. Carry keyboard focus
+  // across the swap only if the user was already on that control.
+  const keepFocus = useRef(false);
+  const attachAction = useCallback(element => {
+    if (!element) return;
+    if (keepFocus.current) element.focus({ preventScroll: true });
+    return () => { keepFocus.current = document.activeElement === element; };
+  }, []);
   const [progress, setProgress] = useState(0);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -89,9 +153,8 @@ function CinematicJourney() {
     function measure() {
       pending = 0;
       if (!track.current || !frame.current) return;
-      const box = track.current.getBoundingClientRect();
-      const stickyTop = parseFloat(getComputedStyle(frame.current).top) || 0;
-      const p = journeyProgress(box.top, box.height, frame.current.offsetHeight, stickyTop);
+      const { top, height, frameHeight, stickyTop } = trackMetrics(track.current, frame.current);
+      const p = journeyProgress(top, height, frameHeight, stickyTop);
       setProgress(old => Math.abs(old - p) < .001 ? old : p);
     }
     function schedule() {
@@ -106,6 +169,15 @@ function CinematicJourney() {
       if (pending) cancelAnimationFrame(pending);
     };
   }, []);
+  // Move the real scroll position so the camera, the panel and manual
+  // scrolling all use the same source of truth, even after a resize.
+  function goToStage(target) {
+    const { top, height, frameHeight, stickyTop } = trackMetrics(track.current, frame.current);
+    const start = window.scrollY + top - stickyTop;
+    const distance = (height - frameHeight) * target / (steps.length - 1);
+    window.scrollTo({ top: start + distance, behavior: "smooth" });
+  }
+
   const index = journeyStage(progress, steps.length);
   const step = steps[index];
   const Icon = step.icon;
@@ -119,16 +191,32 @@ function CinematicJourney() {
           </Suspense>
         </div>
         <div className="ct-cinematic-top"><span>● LIVE 3D MODEL</span><span>ILLUSTRATIVE PRODUCT JOURNEY</span></div>
+        <StageAction index={index} onAdvance={goToStage} actionRef={attachAction} />
         <motion.div className={`ct-cinematic-panel ${index % 2 ? "ct-cinematic-right" : ""}`} key={step.number}
           initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .28 }}>
           <div className="ct-workflow-number">STAGE {step.number} / 05 <span/></div>
           <div className="ct-workflow-icon"><Icon size={22} aria-hidden="true"/></div>
           <h3>{step.title}</h3><p>{step.description}</p>
-          <div className="ct-cinematic-detail">{["01 / Production line", "02 / Digital identity", "03 / Tamper-resistant record", "04 / Authorized handoffs", "05 / Authenticity lookup"][index]}</div>
+          <div className="ct-cinematic-detail">
+            <span>{["Production line", "Digital identity", "Tamper-resistant record", "Authorized handoffs", "Authenticity lookup"][index]}</span>
+            <StageHint index={index} />
+          </div>
         </motion.div>
         <div className="ct-cinematic-bottom">
-          <div className="ct-cinematic-progress" aria-hidden="true">{steps.map((item,i) => <span key={item.number} className={i <= index ? "ct-cinematic-done" : ""}/>)}</div>
-          <span>SCROLL TO EXPLORE · {step.number}/05</span>
+          <div className="ct-cinematic-progress" role="group" aria-label="Jump to a stage">
+            {steps.map((item, i) => (
+              <button
+                key={item.number}
+                type="button"
+                title={item.title}
+                aria-label={`Stage ${i + 1}, ${item.title}`}
+                aria-current={i === index ? "step" : undefined}
+                className={i <= index ? "ct-cinematic-done" : ""}
+                onClick={() => goToStage(i)}
+              />
+            ))}
+          </div>
+          <span>SCROLL OR CLICK · {step.number}/05</span>
         </div>
         <ol className="ct-cinematic-sr">{steps.map(item => <li key={item.number}>{item.title}: {item.description}</li>)}</ol>
       </div>

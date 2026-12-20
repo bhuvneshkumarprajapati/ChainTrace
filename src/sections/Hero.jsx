@@ -1,6 +1,7 @@
 import { motion, useReducedMotion } from "framer-motion";
-import { ArrowUpRight, ShieldCheck } from "lucide-react";
-import BlockchainScene from "../components/three/BlockchainScene";
+import { useState } from "react";
+import { ArrowUpRight, Pause, Play, ShieldCheck } from "lucide-react";
+import BlockchainScene, { CircleNetwork } from "../components/three/BlockchainScene";
 import SceneBoundary from "../components/three/SceneBoundary";
 
 function Hero() {
@@ -137,36 +138,40 @@ function Stat({ value, label }) {
 
 function BlockchainVisual() {
   const reduced = useReducedMotion();
+  const [play, setPlay] = useState(false);
+  const paused = reduced && !play;
 
   const nodes = [
     {
-      className: "left-1/2 top-10 -translate-x-1/2",
+      className: "left-1/2 top-[2.5%] -translate-x-1/2 flex-col-reverse",
       label: "Manufacturer",
     },
     {
-      className: "right-10 top-1/2 -translate-y-1/2",
+      className: "right-[6%] top-1/2 -translate-y-1/2 flex-col",
       label: "Distributor",
     },
     {
-      className: "bottom-10 left-1/2 -translate-x-1/2",
+      className: "bottom-[2.5%] left-1/2 -translate-x-1/2 flex-col",
       label: "Retailer",
     },
     {
-      className: "left-10 top-1/2 -translate-y-1/2",
+      className: "left-[7%] top-1/2 -translate-y-1/2 flex-col",
       label: "Supplier",
     },
   ];
 
   return (
-    <div className="relative mx-auto aspect-square w-full max-w-[430px]">
+    <div className="@container relative mx-auto aspect-square w-full max-w-[430px]">
 
       {/* OUTER FRAME */}
       <div className="absolute inset-0 border border-white/10 bg-[#081014]" />
 
       {/* 3D BLOCKCHAIN */}
       <div className="absolute inset-0">
-        {!reduced && (
-          <SceneBoundary fallback={null}>
+        {paused ? (
+          <CircleNetwork paused />
+        ) : (
+          <SceneBoundary fallback={<CircleNetwork />}>
             <BlockchainScene />
           </SceneBoundary>
         )}
@@ -189,7 +194,7 @@ function BlockchainVisual() {
 
       {/* CENTER BLOCKCHAIN */}
       <motion.div
-        animate={reduced ? undefined : {
+        animate={paused ? { scale: 1, boxShadow: "none" } : {
           scale: [1, 1.05, 1],
           boxShadow: [
             "0 0 20px rgba(54,230,173,0.05)",
@@ -197,7 +202,7 @@ function BlockchainVisual() {
             "0 0 20px rgba(54,230,173,0.05)",
           ],
         }}
-        transition={{
+        transition={paused ? { duration: 0 } : {
           duration: 3,
           repeat: Infinity,
           ease: "easeInOut",
@@ -225,30 +230,40 @@ function BlockchainVisual() {
       {nodes.map((node, index) => (
         <motion.div
           key={node.label}
-          className={`absolute ${node.className}`}
-          animate={reduced ? undefined : {
-            y: [0, -7, 0],
+          className={`absolute flex items-center gap-[1cqw] ${node.className}`}
+          animate={paused ? { y: 0 } : {
+            y: [0, node.label === "Retailer" ? 7 : -7, 0],
           }}
-          transition={{
+          transition={paused ? { duration: 0 } : {
             duration: 2.4 + index * 0.35,
             repeat: Infinity,
             ease: "easeInOut",
           }}
         >
 
-          <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[#36e6ad]/40 bg-[#081014]">
+          <div className="flex size-[10cqw] items-center justify-center rounded-full border border-[#36e6ad]/40 bg-[#081014]">
 
             <span className="h-2 w-2 rounded-full bg-[#36e6ad] shadow-[0_0_12px_#36e6ad]" />
 
           </div>
 
-          <div className="mt-2 text-center text-[8px] uppercase tracking-wider text-white/30">
+          <div className="bg-[#081014] px-0.5 text-center text-[8px] uppercase tracking-wider text-white/60">
             {node.label}
           </div>
 
         </motion.div>
       ))}
 
+      {reduced && (
+        <button
+          type="button"
+          aria-label={paused ? "Play circle animation" : "Pause circle animation"}
+          onClick={() => setPlay(value => !value)}
+          className="absolute top-2 right-2 grid size-10 place-items-center rounded-full border border-[#36e6ad]/40 bg-[#081014] text-[#36e6ad]"
+        >
+          {paused ? <Play size={16} /> : <Pause size={16} />}
+        </button>
+      )}
     </div>
   );
 }
