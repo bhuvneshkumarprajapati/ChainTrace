@@ -2,6 +2,8 @@
 
 Blockchain-powered supply chain tracking and product verification platform built with React, Node.js, MongoDB and Solidity.
 
+**[Live frontend](https://chain-trace-red.vercel.app/)**
+
 ## Architecture
 
 - `src/`: React and Vite frontend.
@@ -60,7 +62,7 @@ Run these checks before opening a pull request. A successful frontend build alon
 
 ## Deployment
 
-The existing frontend URL is https://chain-trace-red.vercel.app (availability and end-to-end functionality must be verified). Vercel can build the root frontend; the backend can be deployed separately from `server/` on Render. Configure the API URL, allowed frontend origins, database and blockchain credentials for the target environment.
+Vercel hosts the frontend. Product lookup and verification also require the backend and its database. The backend can be deployed separately from `server/` on Render. Configure the API URL, allowed frontend origins, database and blockchain credentials for the target environment.
 
 ## Contributing
 
